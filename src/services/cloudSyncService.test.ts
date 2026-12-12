@@ -4,6 +4,7 @@ import {
   buildActiveSessionPayload,
   buildSessionDocPayload,
   mergeLocalAndCloudData,
+  toFirestoreDocId,
   type CloudDataSnapshot,
   type LocalDataSnapshot,
 } from './cloudSyncService';
@@ -240,3 +241,9 @@ test('payload builders strip undefined fields and clamp values within Firestore 
   assert.equal(handoffDoc.activeTimer, null);
   assert.ok(handoffDoc.originDeviceId.length > 0);
 });
+
+test('toFirestoreDocId preserves standard IDs and sanitizes characters rejected by Firestore rules', () => {
+  assert.equal(toFirestoreDocId('ses-abc_123'), 'ses-abc_123');
+  assert.equal(toFirestoreDocId('legacy.session:2026/01'), 'legacy-session-2026-01');
+});
+

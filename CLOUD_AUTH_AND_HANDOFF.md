@@ -1,13 +1,13 @@
 # KRONOS — Cloud Auth, Firestore Sync & Live Timer Handoff (`CLOUD_AUTH_AND_HANDOFF.md`)
 
-> **Versão:** Etapa 8 (Final) — Google Sign-In, Cloud Firestore com Cache Offline & Live Timer Handoff  
-> **Escopo:** Configuração do projeto Firebase, regras de segurança por usuário (`users/{uid}`), protocolo de merge *Last-Write-Wins* (`updatedAt`) e sincronização anti-loop do cronômetro ativo (`deviceId`).
+> **Versão:** Etapa 8.5 (Resgate & Resiliência) — Google Sign-In, Cloud Firestore com `firebase-applet-config.json` & Live Timer Handoff  
+> **Escopo:** Configuração automática via `firebase-applet-config.json`, regras de segurança por usuário (`users/{uid}`), protocolo de merge *Last-Write-Wins* (`updatedAt`), ErrorBoundary global e sincronização anti-loop do cronômetro ativo (`deviceId`).
 
 ---
 
-## 1. Guia Rápido de Configuração Firebase (4 Passos)
+## 1. Guia Rápido de Configuração Firebase (Automático no AI Studio)
 
-> **Nota para Google AI Studio:** Este repositório já acompanha `firebase-applet-config.json` provisionado automaticamente pelo AI Studio (com `firestoreDatabaseId` dedicado). Caso você publique em outro ambiente ou deseje usar um projeto Firebase próprio, preencha as variáveis `VITE_FIREBASE_*` no arquivo `.env` (que têm prioridade sobre o JSON padrão). Se nenhuma configuração estiver presente, o app opera integralmente em **Modo Local (Offline)** sem erros.
+> **Nota para Google AI Studio:** Este repositório lê automaticamente o arquivo **`firebase-applet-config.json`** na raiz como fonte primária (com `firestoreDatabaseId` dedicado). O `.env.example` não declara variáveis `VITE_FIREBASE_*` para evitar pop-ups de entrada manual de variáveis. Caso você publique em outro ambiente sem o JSON, variáveis `VITE_FIREBASE_*` no `.env` funcionam como fallback automático. Se o modo de recuperação `kronos_force_local_v1` for ativado (ou nenhuma configuração estiver presente), o app opera integralmente em **Modo Local (Offline)** sem erros.
 
 1. **Ativar Google Authentication:**
    - No [Firebase Console](https://console.firebase.google.com/), acesse **Authentication → Sign-in method**.
@@ -104,7 +104,10 @@ Implementado de forma pura e testável em `mergeLocalAndCloudData` (`src/service
 
 ---
 
-## 5. Cache Offline & PWA Auth Guard
+## 5. Resiliência de Iframe, ErrorBoundary & PWA Auth Guard
 
-- `initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) })` mantém leitura e gravação operacionais mesmo sem internet, sincronizando a fila automaticamente ao reconectar.
+- `src/lib/firebase.ts` inicializa `getFirestore(app, databaseId)` (ou `getFirestore(app)` quando `(default)`) dentro de `try/catch` sem `persistentMultipleTabManager()`, evitando travamentos de IndexedDB em iframes isolados e garantindo degradação segura para Modo Local.
+- `src/components/AppErrorBoundary.tsx` envolve `<App />` em `src/main.tsx` com recuperação em 1 clique (**Recarregar Aplicativo** ou **Forçar Modo Local Offline** via `kronos_force_local_v1`).
+- `src/context/AppContext.tsx` aplica um timeout de segurança de **2000ms** sobre `authLoading` caso `onAuthStateChanged` demore em ambientes restritos, além de orientação explícita em PT-BR quando `auth/popup-blocked` ocorre dentro do preview.
 - `vite.config.ts` configura `navigateFallbackDenylist: [/^\/__\/auth/]` no Workbox para nunca interceptar rotas de autenticação Google no PWA instalado.
+

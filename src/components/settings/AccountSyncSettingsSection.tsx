@@ -17,6 +17,7 @@ import { TactileButton } from '../MotionPrimitives';
 export function AccountSyncSettingsSection() {
   const {
     isFirebaseConfigured,
+    isForcedLocal,
     firebaseProjectId,
     authUser,
     authBusy,
@@ -26,6 +27,7 @@ export function AccountSyncSettingsSection() {
     signInWithGoogle,
     signOutUser,
     forceSyncNow,
+    reactivateCloudSync,
   } = useApp();
 
   const [clearCacheOnLogout, setClearCacheOnLogout] = useState(false);
@@ -251,12 +253,30 @@ export function AccountSyncSettingsSection() {
           {!isFirebaseConfigured && (
             <div
               role="status"
-              className="p-3 rounded-[14px] border border-amber-500/40 bg-amber-500/10 text-xs text-[var(--text-primary)] leading-relaxed"
+              className="p-3 rounded-[14px] border border-amber-500/40 bg-amber-500/10 space-y-2.5 text-xs text-[var(--text-primary)] leading-relaxed"
             >
-              <strong>Firebase não configurado no ambiente:</strong> preencha as variáveis{' '}
-              <span className="font-mono-tabular">VITE_FIREBASE_*</span> no{' '}
-              <span className="font-mono-tabular">.env</span> (veja{' '}
-              <span className="font-mono-tabular">CLOUD_AUTH_AND_HANDOFF.md</span>) para habilitar o login Google.
+              <div>
+                {isForcedLocal ? (
+                  <>
+                    <strong>Modo Local Offline Forçado ativo:</strong> a conexão com o Cloud Firestore foi desabilitada temporariamente para recuperação.
+                  </>
+                ) : (
+                  <>
+                    <strong>Firebase não detectado no ambiente:</strong> confira o arquivo{' '}
+                    <span className="font-mono-tabular">firebase-applet-config.json</span> (veja{' '}
+                    <span className="font-mono-tabular">CLOUD_AUTH_AND_HANDOFF.md</span>) para habilitar o login Google.
+                  </>
+                )}
+              </div>
+              {isForcedLocal && (
+                <button
+                  type="button"
+                  onClick={reactivateCloudSync}
+                  className="w-full min-h-[36px] px-3 rounded-[12px] border border-amber-400/40 bg-amber-500/15 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                >
+                  Reativar Sincronização Nuvem
+                </button>
+              )}
             </div>
           )}
 
@@ -299,13 +319,15 @@ export function AccountSyncSettingsSection() {
             <div className="text-[11px] text-[var(--text-secondary)] truncate">
               {isFirebaseConfigured
                 ? `Conectado ao Projeto (${firebaseProjectId})`
-                : 'Modo Offline Local (variáveis VITE_FIREBASE_* ausentes)'}
+                : isForcedLocal
+                  ? 'Modo Local Forçado (recuperação offline ativa)'
+                  : 'Modo Offline Local (firebase-applet-config.json ausente)'}
             </div>
           </div>
         </div>
         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 text-[var(--text-secondary)] shrink-0">
           <HardDrive className="w-3 h-3" />
-          <span>{isFirebaseConfigured ? 'Firestore Cache' : 'Local Only'}</span>
+          <span>{isFirebaseConfigured ? 'Firestore Online' : 'Local Only'}</span>
         </span>
       </div>
     </div>

@@ -340,10 +340,20 @@ function clampInt(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
+export function toFirestoreDocId(rawId: string): string {
+  const cleaned = String(rawId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_\-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 128);
+  return cleaned || `ses-${Date.now().toString(36)}`;
+}
+
 export function buildSessionDocPayload(
   uid: string,
   session: StudySession,
 ): StudySession & { ownerId: string } {
+  const docId = toFirestoreDocId(session.id);
   const updatedAt = safeIsoNow(session.updatedAt ?? session.endedAt);
   const startedAt = safeIsoNow(session.startedAt);
   const endedAt = safeIsoNow(session.endedAt ?? updatedAt);
@@ -354,6 +364,7 @@ export function buildSessionDocPayload(
   );
   return stripUndefined({
     ...session,
+    id: docId,
     ownerId: uid,
     startedAt,
     endedAt,
@@ -526,10 +537,11 @@ export async function pushSessionToCloud(
   session: StudySession,
 ): Promise<void> {
   if (!isFirebaseConfigured || !db || !uid) return;
-  const path = `users/${uid}/sessions/${session.id}`;
+  const docId = toFirestoreDocId(session.id);
+  const path = `users/${uid}/sessions/${docId}`;
   try {
     const payload = buildSessionDocPayload(uid, session);
-    await setDoc(doc(db, 'users', uid, 'sessions', session.id), payload);
+    await setDoc(doc(db, 'users', uid, 'sessions', docId), payload);
   } catch (error) {
     console.warn(
       '[KRONOS] Session push failed:',
@@ -551,8 +563,9 @@ export async function pushSessionsBatchToCloud(
       const batch = writeBatch(db);
       const slice = sessions.slice(i, i + chunkSize);
       for (const session of slice) {
-        const ref = doc(db, 'users', uid, 'sessions', session.id);
-        batch.set(ref, buildSessionDocPayload(uid, session));
+        const payload = buildSessionDocPayload(uid, session);
+        const ref = doc(db, 'users', uid, 'sessions', payload.id);
+        batch.set(ref, payload);
       }
       await batch.commit();
     }
@@ -577,7 +590,7 @@ export async function deleteSessionsFromCloud(
       const batch = writeBatch(db);
       const slice = sessionIds.slice(i, i + chunkSize);
       for (const sessionId of slice) {
-        batch.delete(doc(db, 'users', uid, 'sessions', sessionId));
+        batch.delete(doc(db, 'users', uid, 'sessions', toFirestoreDocId(sessionId)));
       }
       await batch.commit();
     }

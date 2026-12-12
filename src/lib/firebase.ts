@@ -8,12 +8,11 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
 import appletConfig from '../../firebase-applet-config.json';
+
+export const FORCE_LOCAL_STORAGE_KEY = 'kronos_force_local_v1';
 
 interface FirebaseWebConfig {
   apiKey: string;
@@ -53,17 +52,58 @@ function isRealConfigValue(value: string | undefined): value is string {
   return true;
 }
 
-function resolveFirebaseConfig(): FirebaseWebConfig | null {
+export function isForcedLocalMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(FORCE_LOCAL_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function clearForcedLocalMode(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(FORCE_LOCAL_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readRawFirebaseConfig(): FirebaseWebConfig | null {
+  // Primary source: auto-provisioned firebase-applet-config.json
+  const fileCfg = appletConfig as Partial<FirebaseWebConfig> | undefined;
+  if (
+    fileCfg &&
+    isRealConfigValue(fileCfg.apiKey) &&
+    isRealConfigValue(fileCfg.authDomain) &&
+    isRealConfigValue(fileCfg.projectId)
+  ) {
+    const rawDbId = fileCfg.firestoreDatabaseId?.trim();
+    return {
+      apiKey: fileCfg.apiKey.trim(),
+      authDomain: fileCfg.authDomain.trim(),
+      projectId: fileCfg.projectId.trim(),
+      storageBucket: fileCfg.storageBucket?.trim() || undefined,
+      messagingSenderId: fileCfg.messagingSenderId?.trim() || undefined,
+      appId: fileCfg.appId?.trim() || undefined,
+      firestoreDatabaseId:
+        rawDbId && rawDbId !== '(default)' && isRealConfigValue(rawDbId)
+          ? rawDbId
+          : undefined,
+    };
+  }
+
+  // Secondary fallback: VITE_FIREBASE_* environment variables
   const envApiKey = readEnvString('VITE_FIREBASE_API_KEY');
   const envAuthDomain = readEnvString('VITE_FIREBASE_AUTH_DOMAIN');
   const envProjectId = readEnvString('VITE_FIREBASE_PROJECT_ID');
 
-  const hasEnvConfig =
+  if (
     isRealConfigValue(envApiKey) &&
     isRealConfigValue(envAuthDomain) &&
-    isRealConfigValue(envProjectId);
-
-  if (hasEnvConfig) {
+    isRealConfigValue(envProjectId)
+  ) {
     const dbId = readEnvString('VITE_FIREBASE_DATABASE_ID');
     return {
       apiKey: envApiKey,
@@ -73,40 +113,27 @@ function resolveFirebaseConfig(): FirebaseWebConfig | null {
       messagingSenderId:
         readEnvString('VITE_FIREBASE_MESSAGING_SENDER_ID') || undefined,
       appId: readEnvString('VITE_FIREBASE_APP_ID') || undefined,
-      firestoreDatabaseId: isRealConfigValue(dbId) ? dbId : undefined,
-    };
-  }
-
-  const fileCfg = appletConfig as Partial<FirebaseWebConfig> | undefined;
-  if (
-    fileCfg &&
-    isRealConfigValue(fileCfg.apiKey) &&
-    isRealConfigValue(fileCfg.authDomain) &&
-    isRealConfigValue(fileCfg.projectId)
-  ) {
-    return {
-      apiKey: fileCfg.apiKey,
-      authDomain: fileCfg.authDomain,
-      projectId: fileCfg.projectId,
-      storageBucket: fileCfg.storageBucket || undefined,
-      messagingSenderId: fileCfg.messagingSenderId || undefined,
-      appId: fileCfg.appId || undefined,
-      firestoreDatabaseId: isRealConfigValue(fileCfg.firestoreDatabaseId)
-        ? fileCfg.firestoreDatabaseId
-        : undefined,
+      firestoreDatabaseId:
+        dbId && dbId !== '(default)' && isRealConfigValue(dbId)
+          ? dbId
+          : undefined,
     };
   }
 
   return null;
 }
 
-const resolvedConfig = resolveFirebaseConfig();
+const rawFirebaseConfig = readRawFirebaseConfig();
+const forcedLocal = isForcedLocalMode();
+const resolvedConfig = forcedLocal ? null : rawFirebaseConfig;
 
-export const isFirebaseConfigured: boolean = resolvedConfig !== null;
+export const hasProvisionedFirebaseConfig: boolean = rawFirebaseConfig !== null;
 export const firebaseProjectId: string | null =
-  resolvedConfig?.projectId ?? null;
+  resolvedConfig?.projectId ?? rawFirebaseConfig?.projectId ?? null;
 export const firebaseDatabaseId: string | null =
-  resolvedConfig?.firestoreDatabaseId ?? null;
+  resolvedConfig?.firestoreDatabaseId ??
+  rawFirebaseConfig?.firestoreDatabaseId ??
+  null;
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
@@ -122,19 +149,10 @@ if (typeof window !== 'undefined' && resolvedConfig) {
     googleProvider.setCustomParameters({ prompt: 'select_account' });
 
     const databaseId = resolvedConfig.firestoreDatabaseId;
-    try {
-      db = initializeFirestore(
-        app,
-        {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-          }),
-        },
-        databaseId,
-      );
-    } catch {
-      db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
-    }
+    db =
+      databaseId && databaseId !== '(default)'
+        ? getFirestore(app, databaseId)
+        : getFirestore(app);
   } catch (err) {
     console.warn('[KRONOS] Firebase initialization bypassed (Modo Local):', err);
     app = null;
@@ -143,6 +161,11 @@ if (typeof window !== 'undefined' && resolvedConfig) {
     googleProvider = null;
   }
 }
+
+export const isFirebaseConfigured: boolean =
+  typeof window === 'undefined'
+    ? resolvedConfig !== null
+    : Boolean(resolvedConfig && app && auth && db);
 
 export { app, auth, db, googleProvider };
 

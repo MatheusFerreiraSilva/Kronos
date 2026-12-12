@@ -16,9 +16,11 @@ import {
 } from 'firebase/auth';
 import {
   auth,
+  clearForcedLocalMode,
   firebaseProjectId,
   googleProvider,
   isFirebaseConfigured,
+  isForcedLocalMode,
   testFirestoreConnection,
 } from '../lib/firebase';
 import {
@@ -187,6 +189,7 @@ interface AppContextValue {
   setSettingsSection: (section: SettingsSectionId) => void;
   openSettingsAt: (section: SettingsSectionId) => void;
   isFirebaseConfigured: boolean;
+  isForcedLocal: boolean;
   firebaseProjectId: string | null;
   authLoading: boolean;
   authUser: AuthUserProfile | null;
@@ -194,6 +197,7 @@ interface AppContextValue {
   authError: string | null;
   localModeChosen: boolean;
   enterLocalMode: () => void;
+  reactivateCloudSync: () => void;
   signInWithGoogle: () => Promise<void>;
   signOutUser: (clearLocalCache?: boolean) => Promise<void>;
   syncStatus: CloudSyncStatus;
@@ -619,7 +623,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Verify Firestore reachability once on boot when configured
   useEffect(() => {
     if (isFirebaseConfigured) {
-      void testFirestoreConnection();
+      void testFirestoreConnection().catch(() => false);
     }
   }, []);
 
@@ -631,9 +635,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     let cancelled = false;
+    let authResolved = false;
     let unsubCloud: (() => void) | null = null;
 
+    // Safety guard: never leave the user stuck on the auth loading screen inside slow/sandboxed iframes
+    const authSafetyTimeout = window.setTimeout(() => {
+      if (!cancelled && !authResolved) {
+        authResolved = true;
+        setAuthLoading(false);
+      }
+    }, 2000);
+
     const unsubAuth = onAuthStateChanged(auth, (firebaseUser: User | null) => {
+      authResolved = true;
+      window.clearTimeout(authSafetyTimeout);
+      if (cancelled) return;
+
       if (unsubCloud) {
         unsubCloud();
         unsubCloud = null;
@@ -726,6 +743,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(authSafetyTimeout);
       unsubAuth();
       if (unsubCloud) unsubCloud();
     };
@@ -743,10 +761,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const reactivateCloudSync = useCallback(() => {
+    clearForcedLocalMode();
+    if (typeof window !== 'undefined') {
+      window.location.reload();
+    }
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     if (!isFirebaseConfigured || !auth || !googleProvider) {
       setAuthError(
-        'Firebase não está configurado neste ambiente. Verifique as variáveis VITE_FIREBASE_*.',
+        isForcedLocalMode()
+          ? 'O Modo Local Offline Forçado está ativo. Reative a Sincronização Nuvem abaixo ou continue offline.'
+          : 'Configuração Firebase não encontrada (firebase-applet-config.json). Continue em Modo Local abaixo.',
       );
       return;
     }
@@ -761,13 +788,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
           : '';
       if (code === 'auth/popup-blocked') {
         setAuthError(
-          'O navegador bloqueou o popup do Google. Libere popups para este site e tente novamente.',
+          "O navegador bloqueou a janela de login dentro do preview. Clique no ícone de abrir em nova aba (canto superior direito do preview) para fazer login com Google, ou clique em 'Continuar em Modo Local' abaixo.",
         );
       } else if (code === 'auth/popup-closed-by-user') {
         setAuthError('Login cancelado antes da conclusão.');
       } else if (code === 'auth/unauthorized-domain') {
         setAuthError(
-          'Este domínio ainda não está autorizado no Firebase Auth. Adicione-o em Authentication > Settings > Authorized domains.',
+          'Este domínio ainda não está autorizado no Firebase Auth. Adicione-o em Authentication > Settings > Authorized domains, ou use o Modo Local abaixo.',
         );
       } else if (code === 'auth/network-request-failed') {
         setAuthError(
@@ -775,7 +802,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         );
       } else {
         setAuthError(
-          'Não foi possível autenticar com o Google agora. Tente novamente.',
+          'Não foi possível autenticar com o Google agora. Tente novamente ou entre em Modo Local.',
         );
       }
     } finally {
@@ -901,6 +928,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.atmosphere = atmosphere;
+    // Clear initial static dark fallback once CSS tokens take over
+    root.style.backgroundColor = '';
+    root.style.color = '';
+    if (document.body) {
+      document.body.style.backgroundColor = '';
+      document.body.style.color = '';
+    }
     if (theme === 'light') {
       root.classList.add('light');
       root.classList.remove('dark');
@@ -1809,6 +1843,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setSettingsSection,
       openSettingsAt,
       isFirebaseConfigured,
+      isForcedLocal: isForcedLocalMode(),
       firebaseProjectId,
       authLoading,
       authUser,
@@ -1816,6 +1851,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       authError,
       localModeChosen,
       enterLocalMode,
+      reactivateCloudSync,
       signInWithGoogle,
       signOutUser,
       syncStatus,
@@ -1895,6 +1931,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       authError,
       localModeChosen,
       enterLocalMode,
+      reactivateCloudSync,
       signInWithGoogle,
       signOutUser,
       syncStatus,

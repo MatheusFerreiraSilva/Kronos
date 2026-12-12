@@ -13,8 +13,10 @@ import { TactileButton } from './MotionPrimitives';
 export function LoginScreen() {
   const {
     isFirebaseConfigured,
+    isForcedLocal,
     signInWithGoogle,
     enterLocalMode,
+    reactivateCloudSync,
     authBusy,
     authError,
   } = useApp();
@@ -53,19 +55,41 @@ export function LoginScreen() {
           </div>
         </div>
 
-        {/* Cloud Environment Warning when Firebase keys are missing */}
+        {/* Cloud Environment Warning when Firebase is disabled or missing */}
         {!isFirebaseConfigured && (
           <div
             role="status"
-            className="bento-subcard p-3.5 rounded-[18px] border border-amber-500/40 bg-amber-500/10 flex items-start gap-2.5 text-xs text-[var(--text-primary)] leading-relaxed"
+            className="bento-subcard p-3.5 rounded-[18px] border border-amber-500/40 bg-amber-500/10 space-y-2.5 text-xs text-[var(--text-primary)] leading-relaxed"
           >
-            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <strong className="font-semibold">
-                Firebase não configurado no ambiente.
-              </strong>{' '}
-              Adicione suas variáveis <span className="font-mono-tabular">VITE_FIREBASE_*</span> para ativar o login Google ou entre normalmente pelo Modo Local abaixo.
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                {isForcedLocal ? (
+                  <>
+                    <strong className="font-semibold">
+                      Modo Local Offline Forçado ativo.
+                    </strong>{' '}
+                    O login na nuvem foi pausado para recuperação. Entre em Modo Local ou reative a sincronização abaixo.
+                  </>
+                ) : (
+                  <>
+                    <strong className="font-semibold">
+                      Modo Nuvem indisponível neste ambiente.
+                    </strong>{' '}
+                    Verifique <span className="font-mono-tabular">firebase-applet-config.json</span> ou entre normalmente pelo Modo Local abaixo.
+                  </>
+                )}
+              </div>
             </div>
+            {isForcedLocal && (
+              <button
+                type="button"
+                onClick={reactivateCloudSync}
+                className="w-full min-h-[36px] px-3 rounded-[12px] border border-amber-400/40 bg-amber-500/15 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer"
+              >
+                Reativar Sincronização Nuvem
+              </button>
+            )}
           </div>
         )}
 
