@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #0D0D0F;
+  --bg-surface: #16161A;
+  --bg-elevated: #1E1E24;
+  --border-subtle: #242429;
+  --text-primary: #F4F4F6;
+  --text-secondary: #8E8E98;
+
+  --accent-coral: #FF4D4D;
+  --accent-coral-end: #FF7A59;
+  --accent-coral-soft: rgba(255, 77, 77, 0.14);
+
+  --accent-lime: #C8F53B;
+  --accent-lime-text: #C8F53B;
+  --accent-lime-contrast: #0D0D0F;
+  --accent-lime-soft: rgba(200, 245, 59, 0.14);
+
+  --accent-blue: #5E6AD2;
+  --accent-blue-soft: rgba(94, 106, 210, 0.15);
+
+  --accent-violet: #8B5CF6;
+  --accent-violet-soft: rgba(139, 92, 246, 0.15);
+
+  --dock-surface: rgba(22, 22, 26, 0.84);
+  --ring-track: #242429;
+  color-scheme: dark;
+}
+
+.light {
+  --bg-canvas: #F4F5F7;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F9FAFB;
+  --border-subtle: #E2E4E9;
+  --text-primary: #111114;
+  --text-secondary: #64646E;
+
+  --accent-coral: #E03636;
+  --accent-coral-end: #F96545;
+  --accent-coral-soft: rgba(224, 54, 54, 0.1);
+
+  --accent-lime: #65A30D;
+  --accent-lime-text: #4D7C0F;
+  --accent-lime-contrast: #FFFFFF;
+  --accent-lime-soft: rgba(101, 163, 13, 0.12);
+
+  --accent-blue: #4C58C4;
+  --accent-blue-soft: rgba(76, 88, 196, 0.11);
+
+  --accent-violet: #7C3AED;
+  --accent-violet-soft: rgba(124, 58, 237, 0.11);
+
+  --dock-surface: rgba(255, 255, 255, 0.88);
+  --ring-track: #E2E4E9;
+  color-scheme: light;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-bottom-offset {
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+}
+
+.kronos-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 22px;
+  transition: background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kronos-subcard {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
