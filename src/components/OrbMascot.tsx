@@ -1,41 +1,134 @@
 import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
+import type { OrbState } from '../types/kronos';
 
 interface OrbMascotProps {
   compact?: boolean;
+  stateOverride?: OrbState;
+  directiveOverride?: string;
 }
 
-export function OrbMascot({ compact = false }: OrbMascotProps) {
+const STATE_META: Record<
+  OrbState,
+  { label: string; compactLabel: string; tone: 'neutral' | 'primary' | 'amber' | 'coral' | 'lime' | 'cyan' }
+> = {
+  idle: {
+    label: 'ORB • Pronto',
+    compactLabel: 'Pronto',
+    tone: 'neutral',
+  },
+  focus: {
+    label: 'ORB • Foco Profundo',
+    compactLabel: 'Modo Foco',
+    tone: 'primary',
+  },
+  grace_period: {
+    label: 'ORB • Janela 45s',
+    compactLabel: 'Janela 45s',
+    tone: 'amber',
+  },
+  shield_broken: {
+    label: 'ORB • Escudo Quebrado',
+    compactLabel: 'Escudo Quebrado',
+    tone: 'coral',
+  },
+  overtime_checkin: {
+    label: 'ORB • Ainda em foco?',
+    compactLabel: 'Heartbeat OT',
+    tone: 'cyan',
+  },
+  goal_completed: {
+    label: 'ORB • Meta Concluída',
+    compactLabel: 'Meta 100%',
+    tone: 'lime',
+  },
+  dday_alert: {
+    label: 'ORB • Alerta Dia D',
+    compactLabel: 'Alerta Dia D',
+    tone: 'amber',
+  },
+};
+
+export function OrbMascot({
+  compact = false,
+  stateOverride,
+  directiveOverride,
+}: OrbMascotProps) {
   const {
-    focusPreview,
+    orbState,
     selectedSubject,
+    activeTimerSubject,
+    activeTimer,
+    activeExam,
     isGoalReached,
     orbPulseNonce,
     activeAtmosphereMeta,
   } = useApp();
 
-  const statusText = isGoalReached
-    ? 'ORB • Meta 100%'
-    : focusPreview
-      ? `ORB • ${focusPreview.modeLabel}`
-      : 'ORB • Pronto';
+  const resolvedState = stateOverride ?? orbState;
+  const meta = STATE_META[resolvedState];
 
-  const eyeColor = isGoalReached
-    ? 'var(--accent-lime)'
-    : focusPreview
-      ? 'var(--accent-primary)'
-      : activeAtmosphereMeta.accentSecondary;
+  const eyeColor = (() => {
+    switch (meta.tone) {
+      case 'lime':
+        return '#C8F53B';
+      case 'amber':
+        return '#F59E0B';
+      case 'coral':
+        return '#FF4D4D';
+      case 'cyan':
+        return '#38BDF8';
+      case 'primary':
+        return 'var(--accent-primary)';
+      default:
+        return activeAtmosphereMeta.accentSecondary;
+    }
+  })();
 
-  const rimGlow = isGoalReached
-    ? 'rgba(200, 245, 59, 0.35)'
-    : focusPreview
-      ? 'var(--accent-glow)'
-      : 'rgba(255, 255, 255, 0.08)';
+  const rimGlow = (() => {
+    switch (meta.tone) {
+      case 'lime':
+        return 'rgba(200, 245, 59, 0.35)';
+      case 'amber':
+        return 'rgba(245, 158, 11, 0.34)';
+      case 'coral':
+        return 'rgba(255, 77, 77, 0.34)';
+      case 'cyan':
+        return 'rgba(56, 189, 248, 0.35)';
+      case 'primary':
+        return 'var(--accent-glow)';
+      default:
+        return 'rgba(255, 255, 255, 0.08)';
+    }
+  })();
+
+  const directiveText =
+    directiveOverride ??
+    (() => {
+      switch (resolvedState) {
+        case 'goal_completed':
+          return isGoalReached
+            ? 'Meta diária concluída com precisão'
+            : `Bloco registrado · ${selectedSubject.name}`;
+        case 'focus':
+          return `Em imersão: ${activeTimer ? activeTimerSubject.name : selectedSubject.name}`;
+        case 'grace_period':
+          return 'Consulta externa ativa · retorne em até 45s';
+        case 'shield_broken':
+          return 'Saída > 45s detectada · foco calibrado';
+        case 'overtime_checkin':
+          return '30 min em Overtime · confirme continuidade';
+        case 'dday_alert':
+          return `${activeExam.title} exige prioridade hoje`;
+        default:
+          return `Disciplina em foco: ${selectedSubject.name}`;
+      }
+    })();
 
   if (compact) {
     return (
       <motion.div
-        key={`compact-pulse-${orbPulseNonce}`}
+        key={`compact-pulse-${orbPulseNonce}-${resolvedState}`}
         initial={orbPulseNonce > 0 ? { scale: 0.94 } : false}
         animate={{ scale: 1 }}
         transition={{ type: 'spring', stiffness: 440, damping: 24 }}
@@ -43,15 +136,15 @@ export function OrbMascot({ compact = false }: OrbMascotProps) {
         style={{
           boxShadow: `inset 0 1px 0 0 var(--specular-highlight), 0 4px 16px -6px ${rimGlow}`,
         }}
-        aria-label={statusText}
+        aria-label={meta.label}
       >
-        <OrbCapsuleSvg size="sm" eyeColor={eyeColor} active={Boolean(focusPreview || isGoalReached)} />
-        <span className="text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap truncate max-w-[96px]">
-          {isGoalReached
-            ? 'Meta 100%'
-            : focusPreview
-              ? 'Modo Foco'
-              : 'Pronto'}
+        <OrbCapsuleSvg
+          size="sm"
+          eyeColor={eyeColor}
+          state={resolvedState}
+        />
+        <span className="text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap truncate max-w-[104px]">
+          {meta.compactLabel}
         </span>
       </motion.div>
     );
@@ -59,8 +152,8 @@ export function OrbMascot({ compact = false }: OrbMascotProps) {
 
   return (
     <motion.div
-      key={`desktop-pulse-${orbPulseNonce}`}
-      initial={orbPulseNonce > 0 ? { scale: 0.95 } : { opacity: 0, y: -4 }}
+      key={`desktop-pulse-${orbPulseNonce}-${resolvedState}`}
+      initial={orbPulseNonce > 0 ? { scale: 0.96 } : { opacity: 0, y: -4 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={
         orbPulseNonce > 0
@@ -70,29 +163,21 @@ export function OrbMascot({ compact = false }: OrbMascotProps) {
       className="bento-subcard flex items-center gap-3.5 px-4 py-2.5 rounded-[20px] shrink-0"
       style={{
         borderColor:
-          isGoalReached || focusPreview
-            ? 'color-mix(in srgb, var(--accent-primary) 38%, transparent)'
+          resolvedState !== 'idle'
+            ? `color-mix(in srgb, ${eyeColor} 38%, transparent)`
             : undefined,
         boxShadow: `inset 0 1px 0 0 var(--specular-highlight), 0 12px 28px -12px ${rimGlow}`,
       }}
     >
-      <OrbCapsuleSvg
-        size="md"
-        eyeColor={eyeColor}
-        active={Boolean(focusPreview || isGoalReached)}
-      />
+      <OrbCapsuleSvg size="md" eyeColor={eyeColor} state={resolvedState} />
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <span className="font-display text-sm font-semibold text-[var(--text-primary)] whitespace-nowrap">
-            {statusText}
+            {meta.label}
           </span>
         </div>
-        <p className="text-xs text-[var(--text-secondary)] truncate max-w-[230px]">
-          {isGoalReached
-            ? 'Meta diária concluída com precisão'
-            : focusPreview
-              ? `${selectedSubject.name} em preparação`
-              : `Disciplina em foco: ${selectedSubject.name}`}
+        <p className="text-xs text-[var(--text-secondary)] truncate max-w-[245px]">
+          {directiveText}
         </p>
       </div>
     </motion.div>
@@ -102,14 +187,15 @@ export function OrbMascot({ compact = false }: OrbMascotProps) {
 function OrbCapsuleSvg({
   size,
   eyeColor,
-  active,
+  state,
 }: {
   size: 'sm' | 'md';
   eyeColor: string;
-  active: boolean;
+  state: OrbState;
 }) {
   const width = size === 'sm' ? 34 : 48;
   const height = size === 'sm' ? 22 : 30;
+  const isActive = state !== 'idle';
 
   return (
     <motion.div
@@ -144,8 +230,8 @@ function OrbCapsuleSvg({
           height="28"
           rx="14"
           fill="url(#orbShellGrad)"
-          stroke={active ? eyeColor : 'rgba(255,255,255,0.16)'}
-          strokeOpacity={active ? 0.65 : 1}
+          stroke={isActive ? eyeColor : 'rgba(255,255,255,0.16)'}
+          strokeOpacity={isActive ? 0.65 : 1}
           strokeWidth="1.25"
         />
 
@@ -167,45 +253,183 @@ function OrbCapsuleSvg({
           strokeLinecap="round"
         />
 
-        {/* Luminous Eyes with neon drop-shadow */}
-        <motion.rect
-          x="15.5"
-          y="11"
-          width="4.8"
-          height="8"
-          rx="2.4"
-          fill={eyeColor}
-          style={{
-            transformOrigin: '17.9px 15px',
-            filter: `drop-shadow(0 0 4px ${eyeColor})`,
-          }}
-          animate={{ scaleY: [1, 1, 0.12, 1, 1] }}
-          transition={{
-            duration: 4.2,
-            repeat: Infinity,
-            times: [0, 0.88, 0.92, 0.96, 1],
-            ease: 'easeInOut',
-          }}
-        />
-        <motion.rect
-          x="27.7"
-          y="11"
-          width="4.8"
-          height="8"
-          rx="2.4"
-          fill={eyeColor}
-          style={{
-            transformOrigin: '30.1px 15px',
-            filter: `drop-shadow(0 0 4px ${eyeColor})`,
-          }}
-          animate={{ scaleY: [1, 1, 0.12, 1, 1] }}
-          transition={{
-            duration: 4.2,
-            repeat: Infinity,
-            times: [0, 0.88, 0.92, 0.96, 1],
-            ease: 'easeInOut',
-          }}
-        />
+        {/* 7 Reactive Eye Expressions */}
+        {state === 'goal_completed' ? (
+          /* Happy curved ^ ^ eyes in Electric Lime */
+          <g style={{ filter: `drop-shadow(0 0 4px ${eyeColor})` }}>
+            <motion.path
+              d="M13.5 17.5C15 13 20 13 21.5 17.5"
+              stroke={eyeColor}
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ duration: 0.35 }}
+            />
+            <motion.path
+              d="M26.5 17.5C28 13 33 13 34.5 17.5"
+              stroke={eyeColor}
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ duration: 0.35 }}
+            />
+          </g>
+        ) : state === 'shield_broken' ? (
+          /* Coral >_< angled alert eyes */
+          <g style={{ filter: `drop-shadow(0 0 4px ${eyeColor})` }}>
+            <path
+              d="M14 11.5L19.5 15L14 18.5"
+              stroke={eyeColor}
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M34 11.5L28.5 15L34 18.5"
+              stroke={eyeColor}
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </g>
+        ) : state === 'grace_period' ? (
+          /* Attentive o_O eyes in Amber */
+          <g style={{ filter: `drop-shadow(0 0 4px ${eyeColor})` }}>
+            <rect
+              x="15.5"
+              y="12.5"
+              width="4.5"
+              height="5"
+              rx="2.25"
+              fill={eyeColor}
+            />
+            <motion.rect
+              x="27.2"
+              y="9.8"
+              width="6"
+              height="10.2"
+              rx="3"
+              fill={eyeColor}
+              animate={{ scale: [1, 1.08, 1] }}
+              transition={{ duration: 1, repeat: Infinity }}
+              style={{ transformOrigin: '30.2px 14.9px' }}
+            />
+          </g>
+        ) : state === 'focus' ? (
+          /* Half-lidded concentrated focus eyes */
+          <g style={{ filter: `drop-shadow(0 0 5px ${eyeColor})` }}>
+            <motion.rect
+              x="14.5"
+              y="12.8"
+              width="6.2"
+              height="4.4"
+              rx="2.2"
+              fill={eyeColor}
+              animate={{ opacity: [0.85, 1, 0.85] }}
+              transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+            />
+            <motion.rect
+              x="27.3"
+              y="12.8"
+              width="6.2"
+              height="4.4"
+              rx="2.2"
+              fill={eyeColor}
+              animate={{ opacity: [0.85, 1, 0.85] }}
+              transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+            />
+          </g>
+        ) : state === 'overtime_checkin' ? (
+          /* Rapid pulsing check-in eyes */
+          <g style={{ filter: `drop-shadow(0 0 5px ${eyeColor})` }}>
+            <motion.rect
+              x="15.2"
+              y="11"
+              width="5"
+              height="8"
+              rx="2.5"
+              fill={eyeColor}
+              animate={{ scaleY: [1, 0.25, 1] }}
+              transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+              style={{ transformOrigin: '17.7px 15px' }}
+            />
+            <motion.rect
+              x="27.8"
+              y="11"
+              width="5"
+              height="8"
+              rx="2.5"
+              fill={eyeColor}
+              animate={{ scaleY: [1, 0.25, 1] }}
+              transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+              style={{ transformOrigin: '30.3px 15px' }}
+            />
+          </g>
+        ) : state === 'dday_alert' ? (
+          /* Wide alert amber eyes */
+          <g style={{ filter: `drop-shadow(0 0 4px ${eyeColor})` }}>
+            <rect
+              x="15"
+              y="10.2"
+              width="5.5"
+              height="9.6"
+              rx="2.75"
+              fill={eyeColor}
+            />
+            <rect
+              x="27.5"
+              y="10.2"
+              width="5.5"
+              height="9.6"
+              rx="2.75"
+              fill={eyeColor}
+            />
+          </g>
+        ) : (
+          /* Idle: organic blinking geometric pill eyes */
+          <>
+            <motion.rect
+              x="15.5"
+              y="11"
+              width="4.8"
+              height="8"
+              rx="2.4"
+              fill={eyeColor}
+              style={{
+                transformOrigin: '17.9px 15px',
+                filter: `drop-shadow(0 0 4px ${eyeColor})`,
+              }}
+              animate={{ scaleY: [1, 1, 0.12, 1, 1] }}
+              transition={{
+                duration: 4.2,
+                repeat: Infinity,
+                times: [0, 0.88, 0.92, 0.96, 1],
+                ease: 'easeInOut',
+              }}
+            />
+            <motion.rect
+              x="27.7"
+              y="11"
+              width="4.8"
+              height="8"
+              rx="2.4"
+              fill={eyeColor}
+              style={{
+                transformOrigin: '30.1px 15px',
+                filter: `drop-shadow(0 0 4px ${eyeColor})`,
+              }}
+              animate={{ scaleY: [1, 1, 0.12, 1, 1] }}
+              transition={{
+                duration: 4.2,
+                repeat: Infinity,
+                times: [0, 0.88, 0.92, 0.96, 1],
+                ease: 'easeInOut',
+              }}
+            />
+          </>
+        )}
       </svg>
     </motion.div>
   );

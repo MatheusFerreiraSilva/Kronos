@@ -35,7 +35,7 @@ export function BrandLogo({
   const {
     theme,
     isGoalReached,
-    focusPreview,
+    activeTimer,
     setActiveTab,
     triggerOrbPulse,
   } = useApp();
@@ -47,7 +47,7 @@ export function BrandLogo({
 
   const microStatus = isGoalReached
     ? 'Meta 100%'
-    : focusPreview
+    : activeTimer
       ? 'Modo Foco'
       : 'ORB Pronto';
 
@@ -149,7 +149,7 @@ export function BrandLogo({
             style={{
               color: isGoalReached
                 ? 'var(--accent-lime-text)'
-                : focusPreview
+                : activeTimer
                   ? 'var(--accent-coral)'
                   : 'var(--text-secondary)',
             }}

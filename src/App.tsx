@@ -1,6 +1,7 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { WifiOff } from 'lucide-react';
 import { useCallback, useState } from 'react';
+import { FocusModeView } from './components/FocusModeView';
 import { NavigationShell } from './components/NavigationShell';
 import { SettingsModal } from './components/SettingsModal';
 import { SplashScreen } from './components/SplashScreen';
@@ -34,6 +35,7 @@ function KronosWorkspace() {
         </AnimatePresence>
       </NavigationShell>
 
+      <FocusModeView />
       <SettingsModal />
 
       {!isOnline && (

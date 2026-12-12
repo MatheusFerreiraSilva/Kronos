@@ -10,7 +10,55 @@ export type AtmosphereId =
 
 export type PriorityLevel = 'Baixa' | 'Média' | 'Crítica';
 
-export type FocusLaunchMode = 'stopwatch' | 'timer30' | 'block50';
+export type FocusLaunchMode = 'stopwatch' | 'timer30' | 'block50' | 'custom';
+
+export type TimerMode = 'stopwatch' | 'countdown';
+
+export type SubjectiveFocusScore = 1 | 2 | 3;
+
+export type OrbState =
+  | 'idle'
+  | 'focus'
+  | 'grace_period'
+  | 'shield_broken'
+  | 'overtime_checkin'
+  | 'goal_completed'
+  | 'dday_alert';
+
+export interface ActiveTimerState {
+  id: string;
+  subjectId: string;
+  mode: TimerMode;
+  targetSeconds: number; // 0 for stopwatch; > 0 for countdown
+  startedAt: number; // Date.now() timestamp
+  pausedAt: number | null; // Date.now() when paused, null if running
+  accumulatedPausedMs: number;
+  pauseCount: number;
+  quickLookups: number; // Tab away <= 45s
+  shieldBreaks: number; // Tab away > 45s
+  overtimeAlertAcknowledged: boolean;
+  overtimeAlertStartedAt: number | null; // Timestamp when 30-min overtime heartbeat triggered
+}
+
+export interface StudySession {
+  id: string;
+  subjectId: string;
+  mode: TimerMode;
+  startedAt: string; // ISO timestamp
+  endedAt: string; // ISO timestamp
+  hourOfDay: number; // 0-23
+  dayOfWeek: number; // 0-6 (JS Date.getDay: 0=Dom..6=Sáb)
+  plannedSeconds: number;
+  baseSeconds: number;
+  overtimeSeconds: number;
+  totalSeconds: number;
+  pauseCount: number;
+  quickLookups: number;
+  shieldBreaks: number;
+  subjectiveFocus: SubjectiveFocusScore;
+  realQuality: number; // [0, 1]
+  effectiveSeconds: number;
+}
 
 export interface Subject {
   id: string;

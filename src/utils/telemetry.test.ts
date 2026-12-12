@@ -4,11 +4,20 @@ import {
   ATMOSPHERES,
   addDaysToIso,
   calculateFocusProgress,
+  calculateRealQuality,
   computeDonutSegments,
+  computeElapsedTimerSeconds,
+  computeStreakDaysFromSessions,
+  computeSubjectAggregates,
+  computeTodayTotalsFromSessions,
+  computeWeeklyPulseFromSessions,
+  decomposeTimerSeconds,
   deriveShortCode,
   formatCountdownTag,
   formatDynamicTitle,
+  formatLiveTimerTitle,
   formatMinutesToClock,
+  formatSecondsClock,
   getAtmosphereBaseTheme,
   getDaysRemaining,
   getGreetingByHour,
@@ -20,7 +29,8 @@ import {
   validateNewExamInput,
   validateNewSubjectInput,
 } from './telemetry';
-import type { ExamSubjectAllocation, Subject } from '../types/kronos';
+import { createInitialSessions } from '../data/seedData';
+import type { ActiveTimerState, ExamSubjectAllocation, Subject } from '../types/kronos';
 
 const SAMPLE_SUBJECTS: Subject[] = [
   {
@@ -58,10 +68,14 @@ const SAMPLE_SUBJECTS: Subject[] = [
   },
 ];
 
-test('formatMinutesToClock renders zero-padded HH:MM', () => {
+test('formatMinutesToClock and formatSecondsClock render zero-padded clocks', () => {
   assert.equal(formatMinutesToClock(135), '02:15');
   assert.equal(formatMinutesToClock(240), '04:00');
   assert.equal(formatMinutesToClock(0), '00:00');
+
+  assert.equal(formatSecondsClock(1500), '25:00');
+  assert.equal(formatSecondsClock(3665), '01:01:05');
+  assert.equal(formatSecondsClock(65, true), '00:01:05');
 });
 
 test('calculateFocusProgress computes ratio, percentage, and remaining minutes', () => {
@@ -74,6 +88,137 @@ test('calculateFocusProgress computes ratio, percentage, and remaining minutes',
   assert.equal(done.clampedRatio, 1);
   assert.equal(done.remainingMinutes, 0);
   assert.equal(done.isGoalReached, true);
+});
+
+test('real-clock timer math computes elapsed seconds and countdown -> overtime transition', () => {
+  const start = 1_000_000;
+  const timer: ActiveTimerState = {
+    id: 't1',
+    subjectId: 'farma',
+    mode: 'countdown',
+    targetSeconds: 1800,
+    startedAt: start,
+    pausedAt: null,
+    accumulatedPausedMs: 10_000,
+    pauseCount: 0,
+    quickLookups: 0,
+    shieldBreaks: 0,
+    overtimeAlertAcknowledged: false,
+    overtimeAlertStartedAt: null,
+  };
+
+  // 100s elapsed including 10s paused -> 90s net
+  const elapsedBefore = computeElapsedTimerSeconds(timer, start + 100_000);
+  assert.equal(elapsedBefore, 90);
+  const beforeDecomp = decomposeTimerSeconds('countdown', 1800, elapsedBefore);
+  assert.equal(beforeDecomp.isOvertime, false);
+  assert.equal(beforeDecomp.remainingSeconds, 1710);
+  assert.equal(beforeDecomp.overtimeSeconds, 0);
+
+  // While paused at +100s, advancing wall clock to +500s keeps elapsed frozen at 90s
+  const pausedTimer: ActiveTimerState = { ...timer, pausedAt: start + 100_000 };
+  assert.equal(computeElapsedTimerSeconds(pausedTimer, start + 500_000), 90);
+
+  // 1900s elapsed including 10s paused -> 1890s net (90s overtime!)
+  const elapsedOver = computeElapsedTimerSeconds(timer, start + 1_900_000);
+  assert.equal(elapsedOver, 1890);
+  const overDecomp = decomposeTimerSeconds('countdown', 1800, elapsedOver);
+  assert.equal(overDecomp.isOvertime, true);
+  assert.equal(overDecomp.baseSeconds, 1800);
+  assert.equal(overDecomp.overtimeSeconds, 90);
+  assert.equal(overDecomp.remainingSeconds, 0);
+});
+
+test('calculateRealQuality weights 70% objective, 30% subjective, and +0.03 overtime bonus', () => {
+  const cleanFlow = calculateRealQuality({
+    pauseCount: 0,
+    shieldBreaks: 0,
+    overtimeSeconds: 0,
+    mode: 'countdown',
+    subjectiveFocus: 3,
+  });
+  assert.equal(cleanFlow.realQuality, 1);
+
+  const normalWithOvertime = calculateRealQuality({
+    pauseCount: 0,
+    shieldBreaks: 0,
+    overtimeSeconds: 120,
+    mode: 'countdown',
+    subjectiveFocus: 2,
+  });
+  // 0.7 * 1 + 0.3 * (2/3) + 0.03 = 0.7 + 0.2 + 0.03 = 0.93
+  assert.equal(normalWithOvertime.realQuality, 0.93);
+
+  const brokenShield = calculateRealQuality({
+    pauseCount: 2,
+    shieldBreaks: 2,
+    overtimeSeconds: 0,
+    mode: 'stopwatch',
+    subjectiveFocus: 1,
+  });
+  assert.ok(brokenShield.realQuality < 0.6);
+});
+
+test('formatLiveTimerTitle shows countdown, overtime, and paused indicators', () => {
+  assert.equal(formatLiveTimerTitle(null, 'Farmacologia', 0), 'KRONOS • Cockpit');
+
+  const start = 10_000;
+  const runningTimer: ActiveTimerState = {
+    id: 't1',
+    subjectId: 'farma',
+    mode: 'countdown',
+    targetSeconds: 1800,
+    startedAt: start,
+    pausedAt: null,
+    accumulatedPausedMs: 0,
+    pauseCount: 0,
+    quickLookups: 0,
+    shieldBreaks: 0,
+    overtimeAlertAcknowledged: false,
+    overtimeAlertStartedAt: null,
+  };
+  assert.equal(
+    formatLiveTimerTitle(runningTimer, 'Farmacologia', start + 325_000),
+    '⏱ 24:35 • Farmacologia — KRONOS',
+  );
+  assert.equal(
+    formatLiveTimerTitle(runningTimer, 'Farmacologia', start + 2_052_000),
+    '+04:12 OT • Farmacologia — KRONOS',
+  );
+  assert.equal(
+    formatLiveTimerTitle(
+      { ...runningTimer, pausedAt: start + 720_000 },
+      'Farmacologia',
+      start + 900_000,
+    ),
+    '⏸ 18:00 • Farmacologia — KRONOS',
+  );
+});
+
+test('reactive session aggregators derive today totals, weekly pulse, streak, and subject stats', () => {
+  const refDate = new Date(2026, 11, 11, 14, 0, 0); // Friday Dec 11, 2026
+  const sessions = createInitialSessions(refDate);
+
+  const today = computeTodayTotalsFromSessions(sessions, refDate);
+  assert.equal(today.todayTotalMinutes, 135);
+  assert.ok(today.todayEffectiveSeconds > 0);
+
+  const pulse = computeWeeklyPulseFromSessions(sessions, 240, refDate);
+  assert.equal(pulse.length, 7);
+  assert.equal(pulse[4].isToday, true);
+  assert.equal(pulse[4].minutesStudied, 135);
+  assert.equal(pulse[0].minutesStudied, 255);
+
+  const streak = computeStreakDaysFromSessions(sessions, refDate);
+  assert.equal(streak, 5);
+
+  const updatedSubjects = computeSubjectAggregates(
+    SAMPLE_SUBJECTS,
+    sessions,
+    refDate,
+  );
+  const farma = updatedSubjects.find((s) => s.id === 'farma');
+  assert.equal(farma?.weeklyMinutes, 395);
 });
 
 test('countdown math computes D-6 accurately across dates', () => {
@@ -190,4 +335,3 @@ test('greetings keep exact spacing for morning, afternoon, and night', () => {
   assert.equal(getGreetingByHour(14), 'Boa tarde');
   assert.equal(getGreetingByHour(21), 'Boa noite');
 });
-

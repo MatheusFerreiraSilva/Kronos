@@ -4,13 +4,15 @@ import {
   Check,
   Clock,
   Flame,
+  Minus,
   Play,
+  Plus,
+  SlidersHorizontal,
   Timer,
-  X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useApp } from '../../context/AppContext';
-import type { FocusLaunchMode } from '../../types/kronos';
+import { unlockAudioContext } from '../../utils/soundEngine';
 import {
   calculateFocusProgress,
   formatBrazilianShortDate,
@@ -32,36 +34,6 @@ import {
 import { BrandLogo } from '../BrandLogo';
 import { OrbMascot } from '../OrbMascot';
 
-const LAUNCH_MODES: {
-  id: FocusLaunchMode;
-  label: string;
-  sublabel: string;
-  badge: string;
-  icon: typeof Play;
-}[] = [
-  {
-    id: 'stopwatch',
-    label: 'Cronômetro Livre',
-    sublabel: 'Contagem progressiva sem teto',
-    badge: 'LIVRE',
-    icon: Play,
-  },
-  {
-    id: 'timer30',
-    label: 'Timer 30 min',
-    sublabel: 'Ciclo ágil de revisão ativa',
-    badge: '30:00',
-    icon: Timer,
-  },
-  {
-    id: 'block50',
-    label: 'Bloco 50 min',
-    sublabel: 'Imersão contínua de Deep Work',
-    badge: '50:00',
-    icon: Clock,
-  },
-];
-
 export function HojeView() {
   const {
     subjects,
@@ -71,18 +43,17 @@ export function HojeView() {
     activeExam,
     setActiveTab,
     todayStudiedMinutes,
+    todayEffectiveSeconds,
     isGoalReached,
-    isGoalSimulationActive,
-    toggleGoalSimulation,
     settings,
     streakDays,
     weeklyPulse,
-    focusPreview,
-    launchFocusPreview,
-    clearFocusPreview,
+    startTimer,
   } = useApp();
 
   const [hoveredDayIndex, setHoveredDayIndex] = useState<number | null>(null);
+  const [isCustomOpen, setIsCustomOpen] = useState<boolean>(false);
+  const [customMinutes, setCustomMinutes] = useState<number>(45);
 
   const now = new Date();
   const greeting = getGreetingByHour(now.getHours());
@@ -131,6 +102,20 @@ export function HojeView() {
     (sum, d) => sum + d.minutesStudied,
     0,
   );
+  const todayEffectiveMinutes = Math.round(todayEffectiveSeconds / 60);
+
+  const handleLaunch = (mode: 'stopwatch' | 'countdown', minutes?: number) => {
+    unlockAudioContext();
+    startTimer(selectedSubject.id, mode, minutes);
+  };
+
+  const handleCustomSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const clamped = Math.min(180, Math.max(5, Math.round(customMinutes || 45)));
+    setCustomMinutes(clamped);
+    handleLaunch('countdown', clamped);
+    setIsCustomOpen(false);
+  };
 
   return (
     <motion.div
@@ -303,8 +288,11 @@ export function HojeView() {
                 </span>
               </div>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                {momentum.summary}. Mantenha blocos de 30 a 50 minutos sem
-                troca de contexto.
+                {momentum.summary}. Tempo efetivo real hoje:{' '}
+                <strong className="font-display-tabular text-[var(--text-primary)]">
+                  {formatHoursCompact(todayEffectiveMinutes)}
+                </strong>
+                .
               </p>
 
               <div className="pt-1 flex flex-wrap items-center justify-between gap-2.5">
@@ -339,16 +327,6 @@ export function HojeView() {
                     </motion.span>
                   )}
                 </AnimatePresence>
-
-                <button
-                  type="button"
-                  onClick={toggleGoalSimulation}
-                  className="bento-subcard min-h-[44px] px-3.5 rounded-[14px] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-specular)] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                >
-                  {isGoalSimulationActive
-                    ? 'Restaurar ritmo'
-                    : 'Testar Meta 100%'}
-                </button>
               </div>
             </div>
           </div>
@@ -425,7 +403,7 @@ export function HojeView() {
           </div>
         </motion.button>
 
-        {/* Card 3: Launcher de Sessão em 1 Toque */}
+        {/* Card 3: Launcher de Sessão em 1 Toque (Real Timer Engine) */}
         <BentoCard className="md:col-span-8 flex flex-col justify-between">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
@@ -433,10 +411,7 @@ export function HojeView() {
                 Launcher de Sessão em 1 Toque
               </h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                Escolha a disciplina e o ritmo do bloco · timer padrão{' '}
-                <span className="font-display-tabular font-semibold text-[var(--text-primary)]">
-                  {settings.defaultTimerMinutes}m
-                </span>
+                Escolha a disciplina e inicie o Modo Foco imersivo em tempo real
               </p>
             </div>
             <button
@@ -494,95 +469,199 @@ export function HojeView() {
             })}
           </div>
 
-          {/* 3 Tactile Subcard Launch Buttons */}
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {LAUNCH_MODES.map((mode) => {
-              const Icon = mode.icon;
-              const isModeActive =
-                focusPreview?.mode === mode.id &&
-                focusPreview?.subjectId === selectedSubject.id;
-
-              return (
-                <TactileButton
-                  key={mode.id}
-                  onClick={() => launchFocusPreview(mode.id)}
-                  aria-pressed={isModeActive}
-                  className={`bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 transition-all ${
-                    isModeActive
-                      ? 'bento-card-glow border-[var(--accent-primary)]'
-                      : 'hover:border-[var(--border-specular)]'
-                  }`}
+          {/* 4 Tactile Quick-Launch Buttons */}
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <TactileButton
+              onClick={() => handleLaunch('stopwatch', 0)}
+              className="bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 hover:border-[var(--border-specular)]"
+            >
+              <div className="flex items-center justify-between w-full">
+                <span
+                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    background: 'var(--accent-primary-soft)',
+                    color: 'var(--accent-primary)',
+                  }}
                 >
-                  <div className="flex items-center justify-between w-full">
-                    <span
-                      className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors"
-                      style={{
-                        background: isModeActive
-                          ? 'var(--accent-gradient)'
-                          : 'var(--accent-primary-soft)',
-                        color: isModeActive
-                          ? 'var(--accent-primary-contrast)'
-                          : 'var(--accent-primary)',
-                        boxShadow: isModeActive
-                          ? '0 6px 16px -4px var(--accent-glow)'
-                          : 'none',
-                      }}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" />
-                    </span>
-                    <span className="font-display-tabular text-xs font-semibold text-[var(--text-secondary)]">
-                      {mode.badge}
-                    </span>
-                  </div>
-                  <div>
-                    <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                      {mode.label}
-                    </div>
-                    <div className="text-xs text-[var(--text-secondary)] mt-0.5 leading-snug">
-                      {mode.sublabel}
-                    </div>
-                  </div>
-                </TactileButton>
-              );
-            })}
+                  <Play className="w-4 h-4 shrink-0" />
+                </span>
+                <span className="font-display-tabular text-xs font-semibold text-[var(--text-secondary)]">
+                  LIVRE
+                </span>
+              </div>
+              <div>
+                <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                  Cronômetro Livre
+                </div>
+                <div className="text-xs text-[var(--text-secondary)] mt-0.5 leading-snug">
+                  Crescente sem teto
+                </div>
+              </div>
+            </TactileButton>
+
+            <TactileButton
+              onClick={() => handleLaunch('countdown', 30)}
+              className="bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 hover:border-[var(--border-specular)]"
+            >
+              <div className="flex items-center justify-between w-full">
+                <span
+                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    background: 'var(--accent-primary-soft)',
+                    color: 'var(--accent-primary)',
+                  }}
+                >
+                  <Timer className="w-4 h-4 shrink-0" />
+                </span>
+                <span className="font-display-tabular text-xs font-semibold text-[var(--text-secondary)]">
+                  30:00
+                </span>
+              </div>
+              <div>
+                <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                  Timer 30 min
+                </div>
+                <div className="text-xs text-[var(--text-secondary)] mt-0.5 leading-snug">
+                  Revisão + Overtime
+                </div>
+              </div>
+            </TactileButton>
+
+            <TactileButton
+              onClick={() => handleLaunch('countdown', 50)}
+              className="bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 hover:border-[var(--border-specular)]"
+            >
+              <div className="flex items-center justify-between w-full">
+                <span
+                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    background: 'var(--accent-primary-soft)',
+                    color: 'var(--accent-primary)',
+                  }}
+                >
+                  <Clock className="w-4 h-4 shrink-0" />
+                </span>
+                <span className="font-display-tabular text-xs font-semibold text-[var(--text-secondary)]">
+                  50:00
+                </span>
+              </div>
+              <div>
+                <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                  Bloco 50 min
+                </div>
+                <div className="text-xs text-[var(--text-secondary)] mt-0.5 leading-snug">
+                  Deep Work + Overtime
+                </div>
+              </div>
+            </TactileButton>
+
+            <TactileButton
+              onClick={() => setIsCustomOpen((prev) => !prev)}
+              aria-expanded={isCustomOpen}
+              className={`bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 ${
+                isCustomOpen
+                  ? 'bento-card-glow border-[var(--accent-primary)]'
+                  : 'hover:border-[var(--border-specular)]'
+              }`}
+            >
+              <div className="flex items-center justify-between w-full">
+                <span
+                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    background: isCustomOpen
+                      ? 'var(--accent-gradient)'
+                      : 'var(--accent-primary-soft)',
+                    color: isCustomOpen
+                      ? 'var(--accent-primary-contrast)'
+                      : 'var(--accent-primary)',
+                  }}
+                >
+                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                </span>
+                <span className="font-display-tabular text-xs font-semibold text-[var(--text-secondary)]">
+                  5–180m
+                </span>
+              </div>
+              <div>
+                <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                  Personalizado
+                </div>
+                <div className="text-xs text-[var(--text-secondary)] mt-0.5 leading-snug">
+                  Duração sob medida
+                </div>
+              </div>
+            </TactileButton>
           </div>
 
-          {/* Focus Mode Selection Preview Feedback */}
+          {/* Expandable Custom Duration Configurator */}
           <AnimatePresence>
-            {focusPreview && (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
+            {isCustomOpen && (
+              <motion.form
+                onSubmit={handleCustomSubmit}
+                initial={{ opacity: 0, height: 0, marginTop: 0 }}
+                animate={{ opacity: 1, height: 'auto', marginTop: 12 }}
+                exit={{ opacity: 0, height: 0, marginTop: 0 }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="mt-4 px-4 py-3 rounded-[20px] bento-subcard bento-card-glow flex items-center justify-between gap-3"
+                className="overflow-hidden"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span
-                    className="w-3 h-3 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: selectedSubject.color,
-                      boxShadow: `0 0 10px ${selectedSubject.color}`,
-                    }}
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                      {focusPreview.modeLabel} · {selectedSubject.name}
+                <div className="bento-subcard p-4 rounded-[20px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCustomMinutes((m) => Math.max(5, m - 5))
+                      }
+                      aria-label="Diminuir 5 minutos"
+                      className="bento-subcard w-11 h-11 rounded-[12px] flex items-center justify-center text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={5}
+                        max={180}
+                        value={customMinutes}
+                        onChange={(e) =>
+                          setCustomMinutes(Number(e.target.value))
+                        }
+                        aria-label="Duração personalizada em minutos"
+                        className="w-20 min-h-[44px] px-2.5 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-center font-display-tabular text-base font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]"
+                      />
+                      <span className="text-xs font-medium text-[var(--text-secondary)]">
+                        min
+                      </span>
                     </div>
-                    <div className="text-xs text-[var(--text-secondary)]">
-                      {focusPreview.startedLabel} · telemetria sincronizada
-                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCustomMinutes((m) => Math.min(180, m + 5))
+                      }
+                      aria-label="Aumentar 5 minutos"
+                      className="bento-subcard w-11 h-11 rounded-[12px] flex items-center justify-center text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
                   </div>
+
+                  <TactileButton
+                    type="submit"
+                    className="px-5 rounded-[14px] text-sm font-semibold inline-flex items-center justify-center gap-2"
+                    style={{
+                      background: 'var(--accent-gradient)',
+                      color: 'var(--accent-primary-contrast)',
+                      boxShadow: '0 8px 22px -8px var(--accent-glow)',
+                    }}
+                  >
+                    <Play className="w-4 h-4" />
+                    <span>
+                      Iniciar {Math.min(180, Math.max(5, customMinutes || 45))} min
+                    </span>
+                  </TactileButton>
                 </div>
-                <TactileButton
-                  onClick={clearFocusPreview}
-                  aria-label="Limpar pré-visualização de foco"
-                  className="min-w-[44px] min-h-[44px] rounded-[14px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </TactileButton>
-              </motion.div>
+              </motion.form>
             )}
           </AnimatePresence>
         </BentoCard>

@@ -1,11 +1,18 @@
 import type {
   CircadianSlot,
   ExamProject,
+  StudySession,
   Subject,
+  SubjectiveFocusScore,
+  TimerMode,
   UserSettings,
   WeeklyPulseDay,
 } from '../types/kronos';
-import { addDaysToIso, toLocalIsoDate } from '../utils/telemetry';
+import {
+  addDaysToIso,
+  calculateRealQuality,
+  toLocalIsoDate,
+} from '../utils/telemetry';
 
 export const SUBJECT_COLOR_PALETTE = [
   { name: 'Coral Solar', hex: '#FF4D4D' },
@@ -89,6 +96,95 @@ export function createInitialExamProjects(): ExamProject[] {
         { subjectId: 'semi', weightPercent: 30, completedHours: 8.5, targetHours: 16 },
       ],
     },
+  ];
+}
+
+function buildSeedSession(
+  id: string,
+  dayOffsetFromToday: number,
+  hourOfDay: number,
+  subjectId: string,
+  durationMinutes: number,
+  mode: TimerMode,
+  subjectiveFocus: SubjectiveFocusScore,
+  pauseCount: number,
+  shieldBreaks: number,
+  overtimeMinutes: number,
+  referenceDate: Date,
+): StudySession {
+  const start = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate() + dayOffsetFromToday,
+    hourOfDay,
+    10,
+    0,
+  );
+  const totalSeconds = durationMinutes * 60;
+  const overtimeSeconds = overtimeMinutes * 60;
+  const baseSeconds = Math.max(0, totalSeconds - overtimeSeconds);
+  const end = new Date(start.getTime() + totalSeconds * 1000);
+
+  const quality = calculateRealQuality({
+    pauseCount,
+    shieldBreaks,
+    overtimeSeconds,
+    mode,
+    subjectiveFocus,
+  });
+
+  return {
+    id,
+    subjectId,
+    mode,
+    startedAt: start.toISOString(),
+    endedAt: end.toISOString(),
+    hourOfDay: start.getHours(),
+    dayOfWeek: start.getDay(),
+    plannedSeconds: mode === 'countdown' ? baseSeconds : 0,
+    baseSeconds,
+    overtimeSeconds,
+    totalSeconds,
+    pauseCount,
+    quickLookups: pauseCount > 0 ? 1 : 0,
+    shieldBreaks,
+    subjectiveFocus,
+    realQuality: quality.realQuality,
+    effectiveSeconds: Math.round(totalSeconds * quality.realQuality),
+  };
+}
+
+/**
+ * Generates realistic seed StudySession[] records anchored to the current day
+ * so Single Source of Truth calculations work dynamically from day one.
+ */
+export function createInitialSessions(
+  referenceDate: Date = new Date(),
+): StudySession[] {
+  return [
+    // Today (02:15 = 135m total)
+    buildSeedSession('seed-today-1', 0, 9, 'farma', 75, 'countdown', 3, 0, 0, 15, referenceDate),
+    buildSeedSession('seed-today-2', 0, 10, 'anat', 60, 'countdown', 3, 0, 0, 10, referenceDate),
+
+    // Yesterday (-1d: 195m)
+    buildSeedSession('seed-d1-1', -1, 9, 'semi', 85, 'countdown', 3, 0, 0, 5, referenceDate),
+    buildSeedSession('seed-d1-2', -1, 16, 'anat', 65, 'countdown', 2, 0, 0, 0, referenceDate),
+    buildSeedSession('seed-d1-3', -1, 19, 'pato', 45, 'stopwatch', 2, 1, 0, 0, referenceDate),
+
+    // -2d (270m)
+    buildSeedSession('seed-d2-1', -2, 8, 'farma', 120, 'countdown', 3, 0, 0, 20, referenceDate),
+    buildSeedSession('seed-d2-2', -2, 13, 'semi', 90, 'countdown', 2, 0, 0, 0, referenceDate),
+    buildSeedSession('seed-d2-3', -2, 18, 'pato', 60, 'stopwatch', 2, 1, 0, 0, referenceDate),
+
+    // -3d (240m)
+    buildSeedSession('seed-d3-1', -3, 9, 'anat', 110, 'countdown', 3, 0, 0, 10, referenceDate),
+    buildSeedSession('seed-d3-2', -3, 15, 'farma', 80, 'countdown', 3, 0, 0, 0, referenceDate),
+    buildSeedSession('seed-d3-3', -3, 19, 'pato', 50, 'countdown', 2, 0, 0, 0, referenceDate),
+
+    // -4d (255m)
+    buildSeedSession('seed-d4-1', -4, 9, 'farma', 120, 'countdown', 3, 0, 0, 20, referenceDate),
+    buildSeedSession('seed-d4-2', -4, 15, 'anat', 75, 'countdown', 3, 0, 0, 0, referenceDate),
+    buildSeedSession('seed-d4-3', -4, 19, 'semi', 60, 'stopwatch', 2, 0, 0, 0, referenceDate),
   ];
 }
 

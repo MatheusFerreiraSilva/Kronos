@@ -1,9 +1,15 @@
 import type {
+  ActiveTimerState,
   AtmosphereId,
+  CircadianSlot,
   ExamSubjectAllocation,
   PriorityLevel,
+  StudySession,
   Subject,
+  SubjectiveFocusScore,
   ThemeMode,
+  TimerMode,
+  WeeklyPulseDay,
 } from '../types/kronos';
 
 const PRIORITY_RANK: Record<PriorityLevel, number> = {
@@ -19,6 +25,24 @@ export function formatMinutesToClock(totalMinutes: number): string {
   return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
 }
 
+export function formatSecondsClock(
+  totalSeconds: number,
+  alwaysShowHours = false,
+): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+
+  if (alwaysShowHours || hours > 0) {
+    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(
+      2,
+      '0',
+    )}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function formatHoursCompact(totalMinutes: number): string {
   const safe = Math.max(0, Math.round(totalMinutes));
   const hours = Math.floor(safe / 60);
@@ -26,6 +50,12 @@ export function formatHoursCompact(totalMinutes: number): string {
   if (hours === 0) return `${mins}m`;
   if (mins === 0) return `${hours}h`;
   return `${hours}h ${String(mins).padStart(2, '0')}m`;
+}
+
+export function formatSecondsCompact(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  if (safe < 60) return `${safe}s`;
+  return formatHoursCompact(Math.round(safe / 60));
 }
 
 export interface FocusProgressResult {
@@ -54,6 +84,153 @@ export function calculateFocusProgress(
   };
 }
 
+// ============================================================================
+// Real-Clock Temporal Engine & Real Quality (Q_real) Formulas
+// ============================================================================
+
+export function computeElapsedTimerSeconds(
+  timer: ActiveTimerState,
+  nowMs: number,
+): number {
+  const refMs = timer.pausedAt !== null ? timer.pausedAt : nowMs;
+  const activeMs = refMs - timer.startedAt - timer.accumulatedPausedMs;
+  return Math.max(0, Math.floor(activeMs / 1000));
+}
+
+export interface DecomposedTimer {
+  baseSeconds: number;
+  overtimeSeconds: number;
+  remainingSeconds: number;
+  isOvertime: boolean;
+  totalSeconds: number;
+  progressRatio: number;
+}
+
+export function decomposeTimerSeconds(
+  mode: TimerMode,
+  targetSeconds: number,
+  elapsedSeconds: number,
+): DecomposedTimer {
+  const safeElapsed = Math.max(0, Math.floor(elapsedSeconds));
+  const safeTarget = Math.max(0, Math.floor(targetSeconds));
+
+  if (mode === 'stopwatch' || safeTarget === 0) {
+    return {
+      baseSeconds: safeElapsed,
+      overtimeSeconds: 0,
+      remainingSeconds: 0,
+      isOvertime: false,
+      totalSeconds: safeElapsed,
+      progressRatio: (safeElapsed % 3600) / 3600,
+    };
+  }
+
+  if (safeElapsed <= safeTarget) {
+    return {
+      baseSeconds: safeElapsed,
+      overtimeSeconds: 0,
+      remainingSeconds: safeTarget - safeElapsed,
+      isOvertime: false,
+      totalSeconds: safeElapsed,
+      progressRatio: Math.min(1, safeElapsed / safeTarget),
+    };
+  }
+
+  return {
+    baseSeconds: safeTarget,
+    overtimeSeconds: safeElapsed - safeTarget,
+    remainingSeconds: 0,
+    isOvertime: true,
+    totalSeconds: safeElapsed,
+    progressRatio: 1,
+  };
+}
+
+export interface RealQualityInput {
+  pauseCount: number;
+  shieldBreaks: number;
+  overtimeSeconds: number;
+  mode: TimerMode;
+  subjectiveFocus: SubjectiveFocusScore;
+}
+
+export interface RealQualityBreakdown {
+  pauseFactor: number;
+  shieldFactor: number;
+  objectiveScore: number;
+  subjectiveScore: number;
+  overtimeBonus: number;
+  realQuality: number;
+}
+
+/**
+ * Auditable Q_real calculation:
+ * - 70% objective telemetry (pause penalty + ORB shield factor)
+ * - 30% subjective focus score (1/3, 2/3, 3/3)
+ * - +0.03 consistency bonus if completed countdown target and did focused overtime (capped at 1.0)
+ */
+export function calculateRealQuality(
+  input: RealQualityInput,
+): RealQualityBreakdown {
+  const pauseFactor = Math.exp(-0.15 * Math.max(0, input.pauseCount));
+  const shieldFactor =
+    input.shieldBreaks > 0
+      ? Math.max(0.55, 1 - 0.15 * input.shieldBreaks)
+      : 1.0;
+  const objectiveScore = Math.min(1, pauseFactor * shieldFactor);
+  const subjectiveScore = input.subjectiveFocus / 3;
+  const overtimeBonus =
+    input.mode === 'countdown' && input.overtimeSeconds > 0 ? 0.03 : 0;
+
+  const rawQuality =
+    0.7 * objectiveScore + 0.3 * subjectiveScore + overtimeBonus;
+  const realQuality = Math.min(1, Math.max(0, Number(rawQuality.toFixed(3))));
+
+  return {
+    pauseFactor,
+    shieldFactor,
+    objectiveScore,
+    subjectiveScore,
+    overtimeBonus,
+    realQuality,
+  };
+}
+
+export function formatLiveTimerTitle(
+  timer: ActiveTimerState | null,
+  subjectName: string,
+  nowMs: number,
+): string {
+  if (!timer) {
+    return 'KRONOS • Cockpit';
+  }
+
+  const elapsed = computeElapsedTimerSeconds(timer, nowMs);
+  const decomposed = decomposeTimerSeconds(
+    timer.mode,
+    timer.targetSeconds,
+    elapsed,
+  );
+
+  const isPaused = timer.pausedAt !== null;
+
+  if (decomposed.isOvertime) {
+    const otClock = `+${formatSecondsClock(decomposed.overtimeSeconds)} OT`;
+    return `${isPaused ? '⏸ ' : ''}${otClock} • ${subjectName} — KRONOS`;
+  }
+
+  const clock =
+    timer.mode === 'countdown'
+      ? formatSecondsClock(decomposed.remainingSeconds)
+      : formatSecondsClock(decomposed.baseSeconds);
+
+  return `${isPaused ? '⏸' : '⏱'} ${clock} • ${subjectName} — KRONOS`;
+}
+
+// ============================================================================
+// Reactive Aggregators from Single Source of Truth (sessions[])
+// ============================================================================
+
 export function toLocalIsoDate(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -67,6 +244,231 @@ export function addDaysToIso(baseIso: string, daysToAdd: number): string {
   dt.setDate(dt.getDate() + daysToAdd);
   return toLocalIsoDate(dt);
 }
+
+/** Returns 0 = Monday .. 6 = Sunday */
+export function getMondayBasedWeekdayIndex(date: Date): number {
+  return (date.getDay() + 6) % 7;
+}
+
+export function getStartOfCurrentWeekLocal(referenceDate: Date): Date {
+  const start = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate(),
+  );
+  const weekdayIdx = getMondayBasedWeekdayIndex(referenceDate);
+  start.setDate(start.getDate() - weekdayIdx);
+  return start;
+}
+
+export function computeTodayTotalsFromSessions(
+  sessions: StudySession[],
+  referenceDate: Date,
+): {
+  todayTotalSeconds: number;
+  todayEffectiveSeconds: number;
+  todayTotalMinutes: number;
+} {
+  const todayIso = toLocalIsoDate(referenceDate);
+  let totalSec = 0;
+  let effectiveSec = 0;
+
+  for (const session of sessions) {
+    const sessionIso = toLocalIsoDate(new Date(session.startedAt));
+    if (sessionIso === todayIso) {
+      totalSec += session.totalSeconds;
+      effectiveSec += session.effectiveSeconds;
+    }
+  }
+
+  return {
+    todayTotalSeconds: totalSec,
+    todayEffectiveSeconds: effectiveSec,
+    todayTotalMinutes: Math.round(totalSec / 60),
+  };
+}
+
+const WEEKDAY_LABELS: { short: string; full: string }[] = [
+  { short: 'Seg', full: 'Segunda-feira' },
+  { short: 'Ter', full: 'Terça-feira' },
+  { short: 'Qua', full: 'Quarta-feira' },
+  { short: 'Qui', full: 'Quinta-feira' },
+  { short: 'Sex', full: 'Sexta-feira' },
+  { short: 'Sáb', full: 'Sábado' },
+  { short: 'Dom', full: 'Domingo' },
+];
+
+export function computeWeeklyPulseFromSessions(
+  sessions: StudySession[],
+  dailyGoalMinutes: number,
+  referenceDate: Date,
+): WeeklyPulseDay[] {
+  const weekStart = getStartOfCurrentWeekLocal(referenceDate);
+  const todayIso = toLocalIsoDate(referenceDate);
+  const weekStartIso = toLocalIsoDate(weekStart);
+
+  const dayTotalsSec = [0, 0, 0, 0, 0, 0, 0];
+  const dayIsos = Array.from({ length: 7 }, (_, i) =>
+    addDaysToIso(weekStartIso, i),
+  );
+
+  for (const session of sessions) {
+    const iso = toLocalIsoDate(new Date(session.startedAt));
+    const idx = dayIsos.indexOf(iso);
+    if (idx !== -1) {
+      dayTotalsSec[idx] += session.totalSeconds;
+    }
+  }
+
+  return WEEKDAY_LABELS.map((meta, idx) => ({
+    dayShort: meta.short,
+    dayFull: meta.full,
+    minutesStudied: Math.round(dayTotalsSec[idx] / 60),
+    goalMinutes: dailyGoalMinutes,
+    isToday: dayIsos[idx] === todayIso,
+  }));
+}
+
+export function computeStreakDaysFromSessions(
+  sessions: StudySession[],
+  referenceDate: Date,
+): number {
+  const activeDates = new Set<string>();
+  for (const session of sessions) {
+    if (session.totalSeconds > 0) {
+      activeDates.add(toLocalIsoDate(new Date(session.startedAt)));
+    }
+  }
+
+  const todayIso = toLocalIsoDate(referenceDate);
+  let streak = 0;
+  let cursor = activeDates.has(todayIso)
+    ? todayIso
+    : addDaysToIso(todayIso, -1);
+
+  while (activeDates.has(cursor)) {
+    streak += 1;
+    cursor = addDaysToIso(cursor, -1);
+  }
+
+  return streak;
+}
+
+export function computeSubjectAggregates(
+  subjects: Subject[],
+  sessions: StudySession[],
+  referenceDate: Date,
+): Subject[] {
+  const weekStartIso = toLocalIsoDate(
+    getStartOfCurrentWeekLocal(referenceDate),
+  );
+  const weekEndIso = addDaysToIso(weekStartIso, 6);
+
+  const accBySubject = new Map<
+    string,
+    { seconds: number; count: number; qualitySum: number }
+  >();
+
+  for (const s of sessions) {
+    const iso = toLocalIsoDate(new Date(s.startedAt));
+    if (iso >= weekStartIso && iso <= weekEndIso) {
+      const prev = accBySubject.get(s.subjectId) ?? {
+        seconds: 0,
+        count: 0,
+        qualitySum: 0,
+      };
+      accBySubject.set(s.subjectId, {
+        seconds: prev.seconds + s.totalSeconds,
+        count: prev.count + 1,
+        qualitySum: prev.qualitySum + s.realQuality,
+      });
+    }
+  }
+
+  return subjects.map((subject) => {
+    const acc = accBySubject.get(subject.id);
+    if (!acc) {
+      return {
+        ...subject,
+        weeklyMinutes: 0,
+        sessionsCount: 0,
+      };
+    }
+    const avgQualityPct = Math.round((acc.qualitySum / acc.count) * 100);
+    return {
+      ...subject,
+      weeklyMinutes: Math.round(acc.seconds / 60),
+      sessionsCount: acc.count,
+      consistencyPercent: Math.min(100, Math.max(50, avgQualityPct)),
+    };
+  });
+}
+
+export function mapHourToCircadianBand(hourOfDay: number): number {
+  if (hourOfDay < 9) return 0; // 06-09h (or madrugada)
+  if (hourOfDay < 12) return 1; // 09-12h
+  if (hourOfDay < 15) return 2; // 12-15h
+  if (hourOfDay < 18) return 3; // 15-18h
+  if (hourOfDay < 21) return 4; // 18-21h
+  return 5; // 21-00h
+}
+
+export function computeCircadianSlotsFromSessions(
+  sessions: StudySession[],
+): CircadianSlot[] {
+  const matrix = new Map<
+    string,
+    { totalSec: number; weightedQuality: number }
+  >();
+
+  for (const s of sessions) {
+    const dayIndex = (s.dayOfWeek + 6) % 7;
+    const bandIndex = mapHourToCircadianBand(s.hourOfDay);
+    const key = `${dayIndex}-${bandIndex}`;
+    const prev = matrix.get(key) ?? { totalSec: 0, weightedQuality: 0 };
+    matrix.set(key, {
+      totalSec: prev.totalSec + s.totalSeconds,
+      weightedQuality: prev.weightedQuality + s.realQuality * s.totalSeconds,
+    });
+  }
+
+  const slots: CircadianSlot[] = [];
+  for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
+    for (let bandIndex = 0; bandIndex < 6; bandIndex += 1) {
+      const cell = matrix.get(`${dayIndex}-${bandIndex}`);
+      if (!cell || cell.totalSec === 0) {
+        slots.push({
+          dayIndex,
+          bandIndex,
+          intensity: 0,
+          minutes: 0,
+          focusQuality: 0,
+        });
+      } else {
+        const minutes = Math.max(1, Math.round(cell.totalSec / 60));
+        const focusQuality = Math.min(
+          100,
+          Math.round((cell.weightedQuality / cell.totalSec) * 100),
+        );
+        const intensity: 1 | 2 | 3 | 4 =
+          minutes >= 100 ? 4 : minutes >= 65 ? 3 : minutes >= 35 ? 2 : 1;
+        slots.push({
+          dayIndex,
+          bandIndex,
+          intensity,
+          minutes,
+          focusQuality,
+        });
+      }
+    }
+  }
+
+  return slots;
+}
+
+// ============================================================================
+// Dates, Countdown, Donut & Validation Helpers
+// ============================================================================
 
 export function getDaysRemaining(
   targetDateIso: string,
@@ -137,7 +539,8 @@ export function computeDonutSegments(
 
     const normalizedRatio = item.weightPercent / totalWeight;
     const rawArc = normalizedRatio * circumference;
-    const effectiveGap = allocations.length > 1 ? Math.min(gapLength, rawArc * 0.25) : 0;
+    const effectiveGap =
+      allocations.length > 1 ? Math.min(gapLength, rawArc * 0.25) : 0;
     const dashLength = Math.max(2, rawArc - effectiveGap);
     const dashOffset = accumulatedOffset === 0 ? 0 : -accumulatedOffset;
     accumulatedOffset += rawArc;
@@ -416,4 +819,3 @@ export function formatDynamicTitle(
       : 'Livre';
   return `⏱ ${clockTag} • ${subjectName} — KRONOS`;
 }
-
