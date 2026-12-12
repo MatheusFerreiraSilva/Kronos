@@ -8,8 +8,12 @@ import {
 import type { DDayProject, StudySession, Subject } from '../types/kronos';
 import {
   DEFAULT_USER_PREFERENCES,
+  KRONOS_SCHEMA_VERSION,
+  LEGACY_STORAGE_KEYS,
+  cleanupLegacyStorageKeys,
   filterOutDemoData,
   normalizePreferences,
+  sanitizeActiveTimer,
   serializeBackupPayload,
   validateAndParseBackupJSON,
 } from './backupAndReset';
@@ -34,6 +38,7 @@ test('normalizePreferences applies defaults and clamps out-of-range inputs', () 
   assert.equal(prefs.autoOvertimeEnabled, false);
   assert.equal(prefs.orbShieldEnabled, false);
   assert.equal(prefs.soundEnabled, false);
+  assert.equal(prefs.schemaVersion, KRONOS_SCHEMA_VERSION);
 });
 
 test('normalizePreferences migrates legacy settings and atmosphere cleanly', () => {
@@ -56,7 +61,7 @@ test('normalizePreferences migrates legacy settings and atmosphere cleanly', () 
   assert.equal(migrated.defaultSleepHours, 8);
 });
 
-test('serializeBackupPayload and validateAndParseBackupJSON round-trip accurately', () => {
+test('serializeBackupPayload and validateAndParseBackupJSON round-trip accurately with cloud sync metadata', () => {
   const now = new Date('2026-06-15T10:00:00.000Z');
   const sessions = createInitialSessions(now);
   const ddayProjects = createInitialDDayProjects(now);
@@ -76,11 +81,71 @@ test('serializeBackupPayload and validateAndParseBackupJSON round-trip accuratel
   assert.equal(result.success, true);
   assert.ok(result.data);
   assert.equal(result.data.version, '1.0');
+  assert.equal(result.data.schemaVersion, KRONOS_SCHEMA_VERSION);
   assert.equal(result.data.preferences.atmosphere, 'alabaster-studio');
   assert.equal(result.data.preferences.dailyGoalMinutes, 300);
+  assert.equal(result.data.preferences.schemaVersion, KRONOS_SCHEMA_VERSION);
+  assert.ok(result.data.preferences.updatedAt);
   assert.equal(result.data.subjects.length, INITIAL_SUBJECTS.length);
+  assert.ok(result.data.subjects.every((s) => s.schemaVersion === 1 && Boolean(s.updatedAt)));
   assert.equal(result.data.ddayProjects.length, ddayProjects.length);
+  assert.ok(result.data.ddayProjects.every((p) => p.schemaVersion === 1 && Boolean(p.updatedAt)));
   assert.equal(result.data.sessions.length, sessions.length);
+  assert.ok(result.data.sessions.every((s) => s.schemaVersion === 1 && Boolean(s.updatedAt)));
+});
+
+test('validateAndParseBackupJSON deduplicates repeated IDs and synthesizes orphan subjects', () => {
+  const now = new Date('2026-06-15T10:00:00.000Z');
+  const payload = {
+    version: '1.0',
+    exportedAt: now.toISOString(),
+    subjects: [
+      {
+        id: 'sub-a',
+        name: 'Anatomia',
+        color: '#5E6AD2',
+      },
+      {
+        id: 'sub-a',
+        name: 'Anatomia Duplicada',
+        color: '#5E6AD2',
+      },
+    ],
+    ddayProjects: [
+      {
+        id: 'proj-1',
+        title: 'Simulado',
+        examDateTime: '2026-07-15T12:00:00.000Z',
+        subjects: [
+          { subjectId: 'sub-a', priority: 'high', targetHours: 10 },
+          { subjectId: 'sub-orphan-proj', priority: 'medium', targetHours: 6 },
+        ],
+      },
+    ],
+    sessions: [
+      {
+        id: 'sess-1',
+        subjectId: 'sub-orphan-sess',
+        startedAt: '2026-06-15T08:00:00.000Z',
+        totalSeconds: 1500,
+      },
+      {
+        id: 'sess-1',
+        subjectId: 'sub-a',
+        startedAt: '2026-06-15T09:00:00.000Z',
+        totalSeconds: 1800,
+      },
+    ],
+  };
+
+  const result = validateAndParseBackupJSON(JSON.stringify(payload));
+  assert.equal(result.success, true);
+  assert.ok(result.data);
+  assert.equal(result.data.sessions.length, 1);
+  assert.equal(result.data.ddayProjects.length, 1);
+  // Original sub-a + synthesized sub-orphan-sess + sub-orphan-proj
+  const ids = result.data.subjects.map((s) => s.id).sort();
+  assert.deepEqual(ids, ['sub-a', 'sub-orphan-proj', 'sub-orphan-sess']);
 });
 
 test('validateAndParseBackupJSON rejects corrupt JSON and malformed schemas safely', () => {
@@ -101,6 +166,67 @@ test('validateAndParseBackupJSON rejects corrupt JSON and malformed schemas safe
     ).success,
     false,
   );
+});
+
+test('cleanupLegacyStorageKeys removes all legacy keys while leaving official keys intact', () => {
+  const store = new Map<string, string>([
+    ['kronos.atmosphere', 'obsidian-coral'],
+    ['kronos_settings_v1', '{"dailyGoalMinutes":180}'],
+    ['kronos_exams_v1', '[]'],
+    ['kronos_preferences_v1', '{"atmosphere":"obsidian-coral"}'],
+  ]);
+
+  const mockStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+  };
+
+  const removed = cleanupLegacyStorageKeys(mockStorage);
+  assert.deepEqual(removed.sort(), [
+    'kronos.atmosphere',
+    'kronos_exams_v1',
+    'kronos_settings_v1',
+  ]);
+  for (const legacyKey of LEGACY_STORAGE_KEYS) {
+    assert.equal(store.has(legacyKey), false);
+  }
+  assert.equal(store.has('kronos_preferences_v1'), true);
+});
+
+test('sanitizeActiveTimer discards orphan or malformed timers and keeps valid timers', () => {
+  const activeIds = new Set(['farma', 'anat']);
+  const validTimer = sanitizeActiveTimer(
+    {
+      id: 't-1',
+      subjectId: 'farma',
+      mode: 'countdown',
+      targetSeconds: 1800,
+      startedAt: 1_700_000_000_000,
+      pausedAt: null,
+      accumulatedPausedMs: 0,
+      pauseCount: 0,
+      quickLookups: 0,
+      shieldBreaks: 0,
+    },
+    activeIds,
+  );
+  assert.ok(validTimer);
+  assert.equal(validTimer.subjectId, 'farma');
+
+  const orphanTimer = sanitizeActiveTimer(
+    {
+      id: 't-orphan',
+      subjectId: 'deleted-subject',
+      mode: 'countdown',
+      targetSeconds: 1800,
+      startedAt: 1_700_000_000_000,
+    },
+    activeIds,
+  );
+  assert.equal(orphanTimer, null);
+  assert.equal(sanitizeActiveTimer(null, activeIds), null);
 });
 
 test('filterOutDemoData removes seeded demos while keeping real user records intact', () => {

@@ -62,6 +62,7 @@ export function OrbMascot({
     activeTimer,
     criticalDDayAlert,
     activeDDayComputed,
+    sessions,
     isGoalReached,
     orbPulseNonce,
     activeAtmosphereMeta,
@@ -129,6 +130,9 @@ export function OrbMascot({
               ? `${activeDDayComputed.project.title} exige prioridade hoje`
               : 'Projeto Dia D exige prioridade hoje';
         default:
+          if (sessions.length === 0 && !activeDDayComputed) {
+            return 'Sistema calibrado. Crie uma matéria e inicie seu primeiro bloco de foco.';
+          }
           return selectedSubject
             ? `Disciplina em foco: ${selectedSubject.name}`
             : 'Adicione uma matéria para iniciar o foco';
@@ -186,7 +190,7 @@ export function OrbMascot({
             {meta.label}
           </span>
         </div>
-        <p className="text-xs text-[var(--text-secondary)] truncate max-w-[245px]">
+        <p className="text-xs text-[var(--text-secondary)] max-w-[280px] leading-snug line-clamp-2">
           {directiveText}
         </p>
       </div>

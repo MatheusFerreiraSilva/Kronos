@@ -41,7 +41,7 @@ function KronosWorkspace() {
       {!isOnline && (
         <div
           role="status"
-          className="fixed bottom-20 lg:bottom-5 left-4 z-50 flex items-center gap-2 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] shadow-lg"
+          className="fixed bottom-24 lg:bottom-5 left-4 z-40 flex items-center gap-2 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] shadow-lg"
         >
           <WifiOff className="w-3.5 h-3.5 text-[var(--accent-coral)] shrink-0" />
           <span>Modo Offline — Dados em cache local</span>

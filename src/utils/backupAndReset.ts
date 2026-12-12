@@ -18,8 +18,33 @@ import {
   subjectPriorityToLevel,
 } from './telemetry';
 
+export const KRONOS_SCHEMA_VERSION = 1 as const;
+
 export const PREFERENCES_STORAGE_KEY = 'kronos_preferences_v1';
+export const SUBJECTS_STORAGE_KEY = 'kronos_subjects_v1';
+export const DDAY_STORAGE_KEY = 'kronos_dday_v1';
+export const SESSIONS_STORAGE_KEY = 'kronos_sessions_v1';
+export const ACTIVE_TIMER_STORAGE_KEY = 'kronos_active_timer_v1';
 export const DISABLE_SEED_STORAGE_KEY = 'kronos_disable_seed_v1';
+
+export const OFFICIAL_STORAGE_KEYS = [
+  PREFERENCES_STORAGE_KEY,
+  SUBJECTS_STORAGE_KEY,
+  DDAY_STORAGE_KEY,
+  SESSIONS_STORAGE_KEY,
+  ACTIVE_TIMER_STORAGE_KEY,
+  DISABLE_SEED_STORAGE_KEY,
+] as const;
+
+export const LEGACY_STORAGE_KEYS = [
+  'kronos.atmosphere',
+  'kronos_settings_v1',
+  'kronos_exams_v1',
+  'kronos_theme',
+  'kronos_atmosphere',
+  'kronos_tasks',
+  'kronos_demo_mode',
+] as const;
 
 export const SEED_SUBJECT_IDS = new Set(['farma', 'anat', 'semi', 'pato']);
 export const SEED_DDAY_IDS = new Set(['dday-residencia', 'dday-enare']);
@@ -34,10 +59,12 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   soundEnabled: true,
   defaultSleepHours: 8,
   hapticEnabled: true,
+  schemaVersion: KRONOS_SCHEMA_VERSION,
 };
 
 export interface KronosBackupPayload {
   version: '1.0';
+  schemaVersion?: 1;
   exportedAt: string;
   preferences: UserPreferences;
   subjects: Subject[];
@@ -51,9 +78,39 @@ export interface BackupImportResult {
   data?: KronosBackupPayload;
 }
 
+export function cleanupLegacyStorageKeys(
+  storage?: Pick<Storage, 'getItem' | 'removeItem'> | null,
+): string[] {
+  const target =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+        ? window.localStorage
+        : null;
+  if (!target) return [];
+
+  const removed: string[] = [];
+  for (const key of LEGACY_STORAGE_KEYS) {
+    try {
+      if (target.getItem(key) !== null) {
+        removed.push(key);
+      }
+      target.removeItem(key);
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
+  }
+  return removed;
+}
+
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, value));
+}
+
+function validIsoOrUndefined(val: unknown): string | undefined {
+  if (typeof val !== 'string' || !val.trim()) return undefined;
+  return Number.isNaN(Date.parse(val)) ? undefined : val;
 }
 
 export function normalizePreferences(
@@ -79,6 +136,8 @@ export function normalizePreferences(
         ? 0
         : Math.min(90, Math.max(5, Math.round(heartbeatRaw)))
       : DEFAULT_USER_PREFERENCES.overtimeHeartbeatMinutes;
+
+  const updatedAt = validIsoOrUndefined(raw?.updatedAt);
 
   return {
     atmosphere,
@@ -127,6 +186,8 @@ export function normalizePreferences(
         : typeof legacySettings?.hapticEnabled === 'boolean'
           ? legacySettings.hapticEnabled
           : true,
+    ...(updatedAt ? { updatedAt } : {}),
+    schemaVersion: KRONOS_SCHEMA_VERSION,
   };
 }
 
@@ -146,13 +207,32 @@ export function serializeBackupPayload(params: {
   sessions: StudySession[];
   now?: Date;
 }): string {
+  const nowIso = (params.now ?? new Date()).toISOString();
+  const normalizedPrefs = normalizePreferences(params.preferences);
   const payload: KronosBackupPayload = {
     version: '1.0',
-    exportedAt: (params.now ?? new Date()).toISOString(),
-    preferences: normalizePreferences(params.preferences),
-    subjects: params.subjects,
-    ddayProjects: params.ddayProjects,
-    sessions: params.sessions,
+    schemaVersion: KRONOS_SCHEMA_VERSION,
+    exportedAt: nowIso,
+    preferences: {
+      ...normalizedPrefs,
+      updatedAt: normalizedPrefs.updatedAt ?? nowIso,
+      schemaVersion: KRONOS_SCHEMA_VERSION,
+    },
+    subjects: params.subjects.map((sub) => ({
+      ...sub,
+      updatedAt: validIsoOrUndefined(sub.updatedAt) ?? nowIso,
+      schemaVersion: KRONOS_SCHEMA_VERSION,
+    })),
+    ddayProjects: params.ddayProjects.map((proj) => ({
+      ...proj,
+      updatedAt: validIsoOrUndefined(proj.updatedAt) ?? proj.createdAt ?? nowIso,
+      schemaVersion: KRONOS_SCHEMA_VERSION,
+    })),
+    sessions: params.sessions.map((sess) => ({
+      ...sess,
+      updatedAt: validIsoOrUndefined(sess.updatedAt) ?? sess.endedAt ?? nowIso,
+      schemaVersion: KRONOS_SCHEMA_VERSION,
+    })),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -165,7 +245,7 @@ function isValidSubjectPriority(val: unknown): val is SubjectPriority {
   return val === 'low' || val === 'medium' || val === 'high';
 }
 
-function sanitizeSubject(item: unknown): Subject | null {
+function sanitizeSubject(item: unknown, fallbackIso: string): Subject | null {
   if (!item || typeof item !== 'object') return null;
   const rec = item as Record<string, unknown>;
   if (typeof rec.id !== 'string' || !rec.id.trim()) return null;
@@ -218,10 +298,15 @@ function sanitizeSubject(item: unknown): Subject | null {
       typeof rec.sessionsCount === 'number' && Number.isFinite(rec.sessionsCount)
         ? Math.max(0, Math.round(rec.sessionsCount))
         : 0,
+    updatedAt: validIsoOrUndefined(rec.updatedAt) ?? fallbackIso,
+    schemaVersion: KRONOS_SCHEMA_VERSION,
   };
 }
 
-function sanitizeDDayProject(item: unknown): DDayProject | null {
+function sanitizeDDayProject(
+  item: unknown,
+  fallbackIso: string,
+): DDayProject | null {
   if (!item || typeof item !== 'object') return null;
   const rec = item as Record<string, unknown>;
   if (typeof rec.id !== 'string' || !rec.id.trim()) return null;
@@ -235,14 +320,19 @@ function sanitizeDDayProject(item: unknown): DDayProject | null {
   if (!Array.isArray(rec.subjects)) return null;
 
   const allocs: DDaySubjectAllocation[] = [];
+  const seenAllocSubjectIds = new Set<string>();
   for (const rawAlloc of rec.subjects) {
     if (!rawAlloc || typeof rawAlloc !== 'object') continue;
     const allocRec = rawAlloc as Record<string, unknown>;
     if (typeof allocRec.subjectId !== 'string' || !allocRec.subjectId.trim()) {
       continue;
     }
+    const subId = allocRec.subjectId.trim();
+    if (seenAllocSubjectIds.has(subId)) continue;
+    seenAllocSubjectIds.add(subId);
+
     allocs.push({
-      subjectId: allocRec.subjectId.trim(),
+      subjectId: subId,
       priority: isValidSubjectPriority(allocRec.priority)
         ? allocRec.priority
         : 'medium',
@@ -255,7 +345,7 @@ function sanitizeDDayProject(item: unknown): DDayProject | null {
   const createdAt =
     typeof rec.createdAt === 'string' && !Number.isNaN(Date.parse(rec.createdAt))
       ? rec.createdAt
-      : new Date().toISOString();
+      : fallbackIso;
 
   const status =
     rec.status === 'active' ||
@@ -276,10 +366,15 @@ function sanitizeDDayProject(item: unknown): DDayProject | null {
     dailySleepHours: Number(clampNumber(rec.dailySleepHours, 0, 14, 8).toFixed(1)),
     subjects: allocs,
     status,
+    updatedAt: validIsoOrUndefined(rec.updatedAt) ?? createdAt,
+    schemaVersion: KRONOS_SCHEMA_VERSION,
   };
 }
 
-function sanitizeStudySession(item: unknown): StudySession | null {
+function sanitizeStudySession(
+  item: unknown,
+  fallbackIso: string,
+): StudySession | null {
   if (!item || typeof item !== 'object') return null;
   const rec = item as Record<string, unknown>;
   if (typeof rec.id !== 'string' || !rec.id.trim()) return null;
@@ -371,6 +466,69 @@ function sanitizeStudySession(item: unknown): StudySession | null {
     subjectiveFocus,
     realQuality,
     effectiveSeconds,
+    updatedAt: validIsoOrUndefined(rec.updatedAt) ?? endedAt ?? fallbackIso,
+    schemaVersion: KRONOS_SCHEMA_VERSION,
+  };
+}
+
+export function sanitizeActiveTimer(
+  raw: unknown,
+  activeSubjectIds: Set<string>,
+): ActiveTimerState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.id !== 'string' || !rec.id.trim()) return null;
+  if (typeof rec.subjectId !== 'string' || !rec.subjectId.trim()) return null;
+  if (!activeSubjectIds.has(rec.subjectId.trim())) return null;
+  if (
+    typeof rec.startedAt !== 'number' ||
+    !Number.isFinite(rec.startedAt) ||
+    rec.startedAt <= 0
+  ) {
+    return null;
+  }
+
+  const mode = rec.mode === 'stopwatch' ? 'stopwatch' : 'countdown';
+  const targetSeconds =
+    mode === 'countdown' &&
+    typeof rec.targetSeconds === 'number' &&
+    Number.isFinite(rec.targetSeconds)
+      ? Math.max(60, Math.round(rec.targetSeconds))
+      : 0;
+
+  return {
+    id: rec.id.trim(),
+    subjectId: rec.subjectId.trim(),
+    mode,
+    targetSeconds,
+    startedAt: rec.startedAt,
+    pausedAt:
+      typeof rec.pausedAt === 'number' && Number.isFinite(rec.pausedAt)
+        ? rec.pausedAt
+        : null,
+    accumulatedPausedMs:
+      typeof rec.accumulatedPausedMs === 'number' &&
+      Number.isFinite(rec.accumulatedPausedMs)
+        ? Math.max(0, rec.accumulatedPausedMs)
+        : 0,
+    pauseCount:
+      typeof rec.pauseCount === 'number' && Number.isFinite(rec.pauseCount)
+        ? Math.max(0, Math.round(rec.pauseCount))
+        : 0,
+    quickLookups:
+      typeof rec.quickLookups === 'number' && Number.isFinite(rec.quickLookups)
+        ? Math.max(0, Math.round(rec.quickLookups))
+        : 0,
+    shieldBreaks:
+      typeof rec.shieldBreaks === 'number' && Number.isFinite(rec.shieldBreaks)
+        ? Math.max(0, Math.round(rec.shieldBreaks))
+        : 0,
+    overtimeAlertAcknowledged: Boolean(rec.overtimeAlertAcknowledged),
+    overtimeAlertStartedAt:
+      typeof rec.overtimeAlertStartedAt === 'number' &&
+      Number.isFinite(rec.overtimeAlertStartedAt)
+        ? rec.overtimeAlertStartedAt
+        : null,
   };
 }
 
@@ -419,40 +577,87 @@ export function validateAndParseBackupJSON(jsonString: string): BackupImportResu
     };
   }
 
+  const nowIso = new Date().toISOString();
+  const exportedAt =
+    typeof obj.exportedAt === 'string' && !Number.isNaN(Date.parse(obj.exportedAt))
+      ? obj.exportedAt
+      : nowIso;
+
   const subjects: Subject[] = [];
+  const seenSubjectIds = new Set<string>();
   for (const rawSub of obj.subjects) {
-    const clean = sanitizeSubject(rawSub);
+    const clean = sanitizeSubject(rawSub, exportedAt);
     if (!clean) {
       return {
         success: false,
         message: 'Disciplina inválida detectada no backup. Restauração cancelada.',
       };
     }
-    subjects.push(clean);
+    if (!seenSubjectIds.has(clean.id)) {
+      seenSubjectIds.add(clean.id);
+      subjects.push(clean);
+    }
   }
 
   const ddayProjects: DDayProject[] = [];
+  const seenProjectIds = new Set<string>();
   for (const rawProj of obj.ddayProjects) {
-    const clean = sanitizeDDayProject(rawProj);
+    const clean = sanitizeDDayProject(rawProj, exportedAt);
     if (!clean) {
       return {
         success: false,
         message: 'Projeto Dia D inválido detectado no backup. Restauração cancelada.',
       };
     }
-    ddayProjects.push(clean);
+    if (!seenProjectIds.has(clean.id)) {
+      seenProjectIds.add(clean.id);
+      ddayProjects.push(clean);
+    }
   }
 
   const sessions: StudySession[] = [];
+  const seenSessionIds = new Set<string>();
   for (const rawSess of obj.sessions) {
-    const clean = sanitizeStudySession(rawSess);
+    const clean = sanitizeStudySession(rawSess, exportedAt);
     if (!clean) {
       return {
         success: false,
         message: 'Registro de sessão inválido detectado no backup. Restauração cancelada.',
       };
     }
-    sessions.push(clean);
+    if (!seenSessionIds.has(clean.id)) {
+      seenSessionIds.add(clean.id);
+      sessions.push(clean);
+    }
+  }
+
+  // Referential integrity recovery: synthesize missing referenced subjects so no session/project is orphaned
+  const referencedIds = new Set<string>();
+  for (const s of sessions) referencedIds.add(s.subjectId);
+  for (const proj of ddayProjects) {
+    for (const alloc of proj.subjects) referencedIds.add(alloc.subjectId);
+  }
+  for (const refId of referencedIds) {
+    if (!seenSubjectIds.has(refId)) {
+      seenSubjectIds.add(refId);
+      const label = refId.replace(/^sub-/, '').slice(0, 24) || 'Disciplina';
+      subjects.push({
+        id: refId,
+        name: `Matéria (${label})`,
+        shortCode: deriveShortCode(label),
+        color: '#5E6AD2',
+        priority: 'Média',
+        defaultPriority: 'medium',
+        weeklyGoalMinutes: 240,
+        isArchived: false,
+        weeklyMinutes: 0,
+        targetSharePercent: 15,
+        consistencyPercent: 100,
+        sessionsCount: 0,
+        updatedAt: exportedAt,
+        schemaVersion: KRONOS_SCHEMA_VERSION,
+      });
+    }
   }
 
   const rawPrefs =
@@ -460,17 +665,19 @@ export function validateAndParseBackupJSON(jsonString: string): BackupImportResu
       ? (obj.preferences as Partial<UserPreferences>)
       : null;
 
-  const preferences = normalizePreferences(rawPrefs);
-  const exportedAt =
-    typeof obj.exportedAt === 'string' && !Number.isNaN(Date.parse(obj.exportedAt))
-      ? obj.exportedAt
-      : new Date().toISOString();
+  const normalizedPrefs = normalizePreferences(rawPrefs);
+  const preferences: UserPreferences = {
+    ...normalizedPrefs,
+    updatedAt: normalizedPrefs.updatedAt ?? exportedAt,
+    schemaVersion: KRONOS_SCHEMA_VERSION,
+  };
 
   return {
     success: true,
     message: `Backup restaurado: ${subjects.length} matéria(s), ${ddayProjects.length} prova(s) e ${sessions.length} sessão(ões).`,
     data: {
       version: '1.0',
+      schemaVersion: KRONOS_SCHEMA_VERSION,
       exportedAt,
       preferences,
       subjects,

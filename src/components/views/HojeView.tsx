@@ -24,7 +24,10 @@ import {
   formatMinutesToClock,
   getGreetingByHour,
   getMomentumLabel,
+  validateNewSubjectInput,
 } from '../../utils/telemetry';
+import { SUBJECT_COLOR_PALETTE } from '../../data/seedData';
+import type { PriorityLevel } from '../../types/kronos';
 import {
   BentoCard,
   bentoContainerVariants,
@@ -50,6 +53,7 @@ export function HojeView() {
     streakDays,
     weeklyPulse,
     startTimer,
+    addSubject,
   } = useApp();
 
   const [hoveredDayIndex, setHoveredDayIndex] = useState<number | null>(null);
@@ -57,6 +61,13 @@ export function HojeView() {
   const [customMinutes, setCustomMinutes] = useState<number>(
     preferences.defaultFocusMinutes,
   );
+  const [isQuickSubjectOpen, setIsQuickSubjectOpen] = useState<boolean>(false);
+  const [quickName, setQuickName] = useState<string>('');
+  const [quickColor, setQuickColor] = useState<string>(
+    SUBJECT_COLOR_PALETTE[0].hex,
+  );
+  const [quickPriority, setQuickPriority] = useState<PriorityLevel>('Média');
+  const [quickError, setQuickError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -116,8 +127,8 @@ export function HojeView() {
 
   const inspectedDay =
     hoveredDayIndex !== null
-      ? weeklyPulse[hoveredDayIndex]
-      : weeklyPulse.find((d) => d.isToday) ?? weeklyPulse[4];
+      ? weeklyPulse[hoveredDayIndex] ?? weeklyPulse[0]
+      : weeklyPulse.find((d) => d.isToday) ?? weeklyPulse[4] ?? weeklyPulse[0];
 
   const weeklyTotalMinutes = weeklyPulse.reduce(
     (sum, d) => sum + d.minutesStudied,
@@ -127,11 +138,29 @@ export function HojeView() {
 
   const handleLaunch = (mode: 'stopwatch' | 'countdown', minutes?: number) => {
     if (!selectedSubject) {
-      setActiveTab('materias');
+      setIsQuickSubjectOpen(true);
       return;
     }
     unlockAudioContext();
     startTimer(selectedSubject.id, mode, minutes);
+  };
+
+  const handleQuickSubjectSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const check = validateNewSubjectInput(quickName, subjects);
+    if (!check.valid) {
+      setQuickError(check.error ?? 'Informe um nome válido.');
+      return;
+    }
+    addSubject({
+      name: check.trimmedName,
+      color: quickColor,
+      priority: quickPriority,
+      weeklyGoalMinutes: 240,
+    });
+    setQuickName('');
+    setQuickError(null);
+    setIsQuickSubjectOpen(false);
   };
 
   const handleCustomSubmit = (e: FormEvent) => {
@@ -487,25 +516,137 @@ export function HojeView() {
 
           {/* Synced Active Subject Selector Strip */}
           {activeSubjects.length === 0 ? (
-            <div className="mt-4 bento-subcard p-4 rounded-[20px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-semibold text-[var(--text-primary)]">
-                  Nenhuma matéria ativa no cockpit
+            <div className="mt-4 bento-subcard p-4 rounded-[20px] space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-[var(--text-primary)]">
+                    Pronto para seu primeiro bloco de estudo
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                    Cadastre sua primeira disciplina agora mesmo para liberar o cronômetro e o cálculo de qualidade.
+                  </p>
                 </div>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Crie sua primeira disciplina em Matérias para liberar o cronômetro e o cálculo de qualidade.
-                </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <TactileButton
+                    onClick={() => {
+                      setIsQuickSubjectOpen((prev) => !prev);
+                      setQuickError(null);
+                    }}
+                    aria-expanded={isQuickSubjectOpen}
+                    className="px-4 rounded-[14px] text-xs font-semibold inline-flex items-center gap-1.5"
+                    style={{
+                      background: 'var(--accent-gradient)',
+                      color: 'var(--accent-primary-contrast)',
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Cadastrar Primeira Matéria</span>
+                  </TactileButton>
+                </div>
               </div>
-              <TactileButton
-                onClick={() => setActiveTab('materias')}
-                className="px-4 rounded-[14px] text-xs font-semibold shrink-0"
-                style={{
-                  background: 'var(--accent-gradient)',
-                  color: 'var(--accent-primary-contrast)',
-                }}
-              >
-                Criar Matéria
-              </TactileButton>
+
+              <AnimatePresence>
+                {isQuickSubjectOpen && (
+                  <motion.form
+                    onSubmit={handleQuickSubjectSubmit}
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5">
+                        <input
+                          type="text"
+                          value={quickName}
+                          onChange={(e) => setQuickName(e.target.value)}
+                          placeholder="Ex.: Farmacologia Clínica"
+                          aria-label="Nome da primeira matéria"
+                          className="w-full min-h-[44px] px-3.5 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]"
+                        />
+
+                        <div
+                          className="flex items-center gap-1.5"
+                          role="group"
+                          aria-label="Prioridade inicial"
+                        >
+                          {(['Baixa', 'Média', 'Crítica'] as PriorityLevel[]).map(
+                            (lvl) => (
+                              <button
+                                key={lvl}
+                                type="button"
+                                onClick={() => setQuickPriority(lvl)}
+                                aria-pressed={quickPriority === lvl}
+                                className={`min-h-[44px] px-3 rounded-[12px] border text-xs font-semibold cursor-pointer transition-colors ${
+                                  quickPriority === lvl
+                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--text-primary)]'
+                                    : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {lvl}
+                              </button>
+                            ),
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {SUBJECT_COLOR_PALETTE.slice(0, 6).map((swatch) => (
+                            <button
+                              key={swatch.hex}
+                              type="button"
+                              onClick={() => setQuickColor(swatch.hex)}
+                              aria-label={`Cor ${swatch.name}`}
+                              aria-pressed={quickColor === swatch.hex}
+                              className={`w-8 h-8 rounded-[10px] border flex items-center justify-center cursor-pointer ${
+                                quickColor === swatch.hex
+                                  ? 'border-[var(--accent-primary)] scale-105'
+                                  : 'border-[var(--border-subtle)]'
+                              }`}
+                            >
+                              <span
+                                className="w-4 h-4 rounded-full"
+                                style={{ backgroundColor: swatch.hex }}
+                              />
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setIsQuickSubjectOpen(false)}
+                            className="min-h-[40px] px-3 rounded-[12px] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                          <TactileButton
+                            type="submit"
+                            className="min-h-[40px] px-4 rounded-[12px] text-xs font-semibold"
+                            style={{
+                              background: 'var(--accent-gradient)',
+                              color: 'var(--accent-primary-contrast)',
+                            }}
+                          >
+                            Salvar Matéria
+                          </TactileButton>
+                        </div>
+                      </div>
+
+                      {quickError && (
+                        <p
+                          role="alert"
+                          className="text-xs font-medium text-[var(--accent-coral)]"
+                        >
+                          {quickError}
+                        </p>
+                      )}
+                    </div>
+                  </motion.form>
+                )}
+              </AnimatePresence>
             </div>
           ) : (
             <div

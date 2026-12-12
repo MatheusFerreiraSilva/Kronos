@@ -494,3 +494,35 @@ test('computeSubjectAnalyticsKPIs and evaluateCriticalDDayAlert derive real tele
   assert.ok(alert === null || alert.shouldAlert === true);
 });
 
+test('zeroed empty states never yield NaN, Infinity, or negative metrics across all telemetry aggregators', () => {
+  const refDate = new Date(2026, 11, 11, 10, 0, 0);
+
+  const today = computeTodayTotalsFromSessions([], refDate);
+  assert.equal(today.todayTotalMinutes, 0);
+  assert.equal(today.todayTotalSeconds, 0);
+  assert.equal(today.todayEffectiveSeconds, 0);
+
+  const progress = calculateFocusProgress(0, 240);
+  assert.equal(progress.percentage, 0);
+  assert.equal(progress.clampedRatio, 0);
+  assert.equal(progress.remainingMinutes, 240);
+  assert.equal(progress.isGoalReached, false);
+
+  const pulse = computeWeeklyPulseFromSessions([], 240, refDate);
+  assert.equal(pulse.length, 7);
+  for (const day of pulse) {
+    assert.equal(day.minutesStudied, 0);
+    assert.equal(Number.isFinite(day.goalMinutes), true);
+  }
+
+  assert.equal(computeStreakDaysFromSessions([], refDate), 0);
+  assert.deepEqual(computeSubjectAggregates([], [], refDate), []);
+  assert.deepEqual(computeAllDDayProjects([], [], refDate.getTime()), []);
+  assert.equal(computeSubjectAnalyticsKPIs([], [], [], refDate).size, 0);
+  assert.equal(evaluateCriticalDDayAlert([], []), null);
+
+  const emptyDonut = computeDonutSegments([], [], 400, 4);
+  assert.deepEqual(emptyDonut, []);
+});
+
+

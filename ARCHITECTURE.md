@@ -1,7 +1,7 @@
 # KRONOS — Architectural Constitution
 
-> **Versão:** Etapa 4 — Motor Temporal Real, Modo Foco Imersivo & Escudo Comportamental ORB  
-> **Escopo:** Constituição técnica obrigatória para as Etapas 4, 5, 6, 7 e 8 do KRONOS.
+> **Versão:** Etapa 7.5 — Auditoria Técnica, Blindagem Local & Pre-Flight para Nuvem  
+> **Escopo:** Constituição técnica obrigatória para as Etapas 4, 5, 6, 7, 7.5 e 8 do KRONOS.
 
 ---
 
@@ -17,11 +17,12 @@
 
 O `AppContext` é a única fonte reativa de verdade do aplicativo:
 
-- **Persistência Local (Etapas 4–7):**
-  - `kronos.atmosphere` → Atmosfera visual selecionada (`obsidian-coral`, `midnight-cobalt`, `graphite-lime`, `alabaster-studio`).
-  - `kronos_sessions_v1` → Histórico real `StudySession[]` (inicializado com seed realista da semana atual apenas se inexistente).
+- **Persistência Local Oficial (Namespace `*_v1`, Etapas 4–7.5):**
+  - `kronos_preferences_v1` → Preferências globais reativas `UserPreferences` (`atmosphere`, `dailyGoalMinutes`, `defaultFocusMinutes`, `autoOvertimeEnabled`, `overtimeHeartbeatMinutes`, `orbShieldEnabled`, `soundEnabled`, `defaultSleepHours`, `schemaVersion: 1`, `updatedAt`).
+  - `kronos_sessions_v1` → Histórico real `StudySession[]` (inicializado com seed realista da semana atual apenas se inexistente e `kronos_disable_seed_v1 !== 'true'`).
   - `kronos_active_timer_v1` → Estado sobrevivente de sessão ativa `ActiveTimerState | null` (permite recarregar a página ou bloquear a tela do celular sem perder segundos).
-  - `kronos_subjects_v1` / `kronos_exams_v1` / `kronos_settings_v1` → Disciplinas, projetos Dia D e preferências.
+  - `kronos_subjects_v1` / `kronos_dday_v1` → Disciplinas e projetos Dia D com metadados `updatedAt` e `schemaVersion: 1`.
+  - `kronos_disable_seed_v1` → Trava anti-ressurreição ativada após importação ou reset.
 - **Derivação Reativa:**
   - `todayTotalSeconds`, `todayEffectiveSeconds` e `dailyGoalProgress` são recalculados automaticamente a partir das sessões de `sessions[]` cujo dia local coincide com hoje.
   - `weeklyPulse` (Seg–Dom da semana corrente), `circadianSlots` (Heatmap 7×6) e os acumulados semanais das matérias (`weeklyMinutes`, `sessionsCount`) são derivados diretamente de `sessions[]`.
@@ -52,11 +53,12 @@ Registro imutável salvo ao encerrar um bloco:
 - Durações: `plannedSeconds`, `baseSeconds`, `overtimeSeconds`, `totalSeconds`.
 - Telemetria de execução: `pauseCount`, `quickLookups`, `shieldBreaks`, `subjectiveFocus` (`1 | 2 | 3`).
 - Eficiência calculada: `realQuality` ($Q_{real} \in [0, 1]$), `effectiveSeconds` (`Math.round(totalSeconds * realQuality)`).
+- Metadados de sincronização: `updatedAt?: string`, `schemaVersion?: 1`.
 
-### `Subject` e `DDayProject` (Etapa 5)
-- `Subject`: adiciona `defaultPriority: 'low' | 'medium' | 'high'` (sincronizado com `priority`), `weeklyGoalMinutes?: number` e `isArchived?: boolean`. Disciplinas arquivadas preservam todo o histórico em `sessions[]`, mas ficam ocultas dos seletores ativos de `Hoje` e criação/edição de `Dia D`.
+### `Subject` e `DDayProject` (Etapa 5 + Etapa 7.5)
+- `Subject`: adiciona `defaultPriority: 'low' | 'medium' | 'high'` (sincronizado com `priority`), `weeklyGoalMinutes?: number`, `isArchived?: boolean`, `updatedAt?: string` e `schemaVersion?: 1`. Disciplinas arquivadas preservam todo o histórico em `sessions[]` e nos projetos Dia D existentes, mas ficam ocultas dos seletores ativos de `Hoje` e criação de novos `Dia D`. Não é permitido arquivar disciplina com cronômetro ativo.
 - `DDaySubjectAllocation`: `{ subjectId: string; priority: 'low' | 'medium' | 'high'; targetHours: number }`.
-- `DDayProject`: `{ id, title, subtitle?, examDateTime, createdAt, dailySleepHours, subjects: DDaySubjectAllocation[], status: 'active' | 'completed' | 'archived' }` persistido em `kronos_dday_v1`.
+- `DDayProject`: `{ id, title, subtitle?, examDateTime, createdAt, dailySleepHours, subjects: DDaySubjectAllocation[], status: 'active' | 'completed' | 'archived', updatedAt?, schemaVersion? }` persistido em `kronos_dday_v1`.
 
 ---
 
@@ -101,7 +103,17 @@ No modo `countdown`:
 
 ---
 
-## 5. Checklist Progressivo das Etapas
+## 5. Arquitetura Modular da Central de Configurações (`src/components/settings/`)
+
+- `SettingsModal.tsx` — Orquestrador modal enxuto (`z-50`), atalho `Escape`, abas responsivas e slot reservado para a futura aba `Conta & Nuvem` da Etapa 8.
+- `FocusSettingsSection.tsx` — Meta diária, bloco padrão, auto-overtime, heartbeat, Escudo ORB e sinalização sonora com teste acústico.
+- `DDaySettingsSection.tsx` — Janela de sono padrão descontada e preservação histórica de provas.
+- `AtmosphereSettingsSection.tsx` — Seleção das 4 Atmosferas curadas, assinatura Split Duotone e instalação PWA.
+- `DataDangerZoneSection.tsx` — Telemetria de storage local, exportação/restauração `.JSON` e Reset em 2 Níveis (`Limpar Dados Exemplo` + confirmação `ZERAR`).
+
+---
+
+## 6. Checklist Progressivo das Etapas
 
 - [x] **Etapa 1:** Fundação arquitetural, filosofia, Bento Grid, responsividade multiplataforma e micro-interações.
 - [x] **Etapa 2:** Identidade visual oficial (`public/brand/*`), `BrandLogo`, `SplashScreen` e configuração completa de PWA.
@@ -110,4 +122,5 @@ No modo `countdown`:
 - [x] **Etapa 5:** Upgrade completo do módulo `Dia D` (data/hora exata, horas úteis líquidas, vínculo automático multi-prova, gráficos SVG animados, $IPD_i$ + $\hat{\beta}_i$) e Hub de `Matérias` com arquivamento e KPIs derivados de `sessions[]`.
 - [x] **Etapa 6 (Radar Determinístico):** Motor determinístico `radarInsightsEngine.ts` + `RADAR_ENGINE.md`, mapa circadiano `7 × 24` (EMA $\alpha=0.3$ + Janela de Ouro 3h), limiar de confiança estatística, matriz de consistência 16 semanas estilo GitHub, aproveitamento líquido e diagnóstico de 6 dimensões a partir de `sessions[]`.
 - [x] **Etapa 7 (Sidebar + Reset):** `SHELL_AND_SETTINGS.md`, redesign em 3 zonas do `NavigationShell`, `SettingsModal` em 4 seções, contrato reativo `UserPreferences` (`kronos_preferences_v1`), exportação/importação `.JSON` e reset em 2 níveis com proteção anti-ressurreição (`kronos_disable_seed_v1`).
+- [x] **Etapa 7.5 (Auditoria Técnica & Pre-Flight Nuvem):** `CLOUD_SYNC_READINESS.md`, saneamento de chaves legadas, metadados `updatedAt` + `schemaVersion: 1`, proteção contra arquivamento com timer ativo e timer órfão, blindagem de Empty States sem `NaN`/`undefined`, escala única de `z-index` e modularização de `SettingsModal` em `src/components/settings/`.
 - [ ] **Etapa 8 (Firebase Auth + Firestore Handoff):** Autenticação e sincronização multi-dispositivo substituindo o armazenamento local pelo repositório remoto sem alterar a camada de UI.

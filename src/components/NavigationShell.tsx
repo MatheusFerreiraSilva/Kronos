@@ -136,7 +136,11 @@ export function NavigationShell({ children }: { children: ReactNode }) {
             mobileText: diaDBadge,
             tone: diaDUrgent ? ('urgent' as const) : ('neutral' as const),
           }
-        : null,
+        : {
+            text: '—',
+            mobileText: '—',
+            tone: 'muted' as const,
+          },
       radar: {
         text: radarBadge,
         mobileText: radarCalibrated ? radarBadge : `${confidence.totalSessions}/5`,
@@ -543,7 +547,7 @@ function AtmosphereQuickSelector({
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             role="listbox"
             aria-label="Escolher atmosfera do KRONOS"
-            className={`bento-card p-2 rounded-[22px] w-[244px] z-50 ${
+            className={`bento-card p-2 rounded-[22px] w-[244px] z-40 ${
               placement === 'sidebar'
                 ? 'absolute bottom-full left-0 mb-2'
                 : 'absolute top-full right-0 mt-2'

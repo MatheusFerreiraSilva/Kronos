@@ -65,6 +65,7 @@ export function DiaDView() {
     activeSubjects,
     preferences,
     startQuickSubjectSession,
+    setActiveTab,
   } = useApp();
 
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>('active');
@@ -144,6 +145,7 @@ export function DiaDView() {
         name: sub?.name ?? item.subjectId,
         color: sub?.color ?? '#5E6AD2',
         shortCode: sub?.shortCode ?? 'MAT',
+        isArchived: Boolean(sub?.isArchived),
         dashLength,
         dashOffset,
       };
@@ -385,7 +387,7 @@ export function DiaDView() {
               }}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Criar primeiro Dia D</span>
+              <span>Criar Primeiro Projeto Dia D</span>
             </TactileButton>
           )}
         </BentoCard>
@@ -679,6 +681,11 @@ export function DiaDView() {
                           <span className="text-xs sm:text-sm font-medium text-[var(--text-primary)] truncate">
                             {seg.name}
                           </span>
+                          {seg.isArchived && (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] shrink-0">
+                              Arquivada
+                            </span>
+                          )}
                         </div>
                         <span className="font-display-tabular text-xs font-bold text-[var(--text-primary)] shrink-0">
                           {seg.weightSharePercent}% · {seg.progressPercent}%
@@ -703,6 +710,11 @@ export function DiaDView() {
                         <span className="text-xs font-semibold text-[var(--text-primary)]">
                           {inspectedSegment.name}
                         </span>
+                        {inspectedSegment.isArchived && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
+                            Arquivada
+                          </span>
+                        )}
                         <span className="font-display-tabular text-[11px] text-[var(--text-secondary)]">
                           ({inspectedSegment.weightSharePercent}% da prova)
                         </span>
@@ -800,6 +812,11 @@ export function DiaDView() {
                       <span className="text-xs sm:text-sm font-medium text-[var(--text-primary)] truncate">
                         {subjectMeta?.name ?? sub.subjectId}
                       </span>
+                      {subjectMeta?.isArchived && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] shrink-0">
+                          Arquivada
+                        </span>
+                      )}
                     </div>
 
                     <div className="relative h-6 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] overflow-visible flex items-center px-1">
@@ -871,7 +888,9 @@ export function DiaDView() {
             <div className="mt-4 space-y-3" data-testid="diad-ipd-stack">
               {activeComputed.subjects.map((sub, index) => {
                 const subjectMeta = subjectMap.get(sub.subjectId);
-                if (!subjectMeta) return null;
+                const resolvedName = subjectMeta?.name ?? sub.subjectId;
+                const resolvedColor = subjectMeta?.color ?? '#5E6AD2';
+                const isSubjectArchived = Boolean(subjectMeta?.isArchived);
 
                 const isDone = sub.deficitHours <= 0.01;
                 const isTopUrgency =
@@ -926,8 +945,8 @@ export function DiaDView() {
                       <span
                         className="w-3 h-3 rounded-full shrink-0"
                         style={{
-                          backgroundColor: subjectMeta.color,
-                          boxShadow: `0 0 8px ${subjectMeta.color}88`,
+                          backgroundColor: resolvedColor,
+                          boxShadow: `0 0 8px ${resolvedColor}88`,
                         }}
                         aria-hidden="true"
                       />
@@ -935,8 +954,13 @@ export function DiaDView() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-display text-sm sm:text-base font-semibold text-[var(--text-primary)] truncate">
-                            {subjectMeta.name}
+                            {resolvedName}
                           </span>
+                          {isSubjectArchived && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
+                              Arquivada
+                            </span>
+                          )}
                           <span
                             className="px-2 py-0.5 rounded-md text-[11px] font-semibold"
                             style={{
@@ -993,7 +1017,7 @@ export function DiaDView() {
                             className="h-full rounded-full transition-all duration-300"
                             style={{
                               width: `${sub.progressPercent}%`,
-                              background: `linear-gradient(90deg, ${subjectMeta.color}cc 0%, ${subjectMeta.color} 100%)`,
+                              background: `linear-gradient(90deg, ${resolvedColor}cc 0%, ${resolvedColor} 100%)`,
                             }}
                           />
                         </div>
@@ -1004,17 +1028,30 @@ export function DiaDView() {
                       </div>
 
                       <TactileButton
+                        disabled={isSubjectArchived || !subjectMeta}
                         onClick={() => startQuickSubjectSession(sub.subjectId)}
-                        aria-label={`Focar em ${subjectMeta.name}`}
-                        className="px-4 rounded-[14px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
-                        style={{
-                          background: 'var(--accent-gradient)',
-                          color: 'var(--accent-primary-contrast)',
-                          boxShadow: '0 6px 18px -6px var(--accent-glow)',
-                        }}
+                        aria-label={
+                          isSubjectArchived
+                            ? `${resolvedName} está arquivada`
+                            : `Focar em ${resolvedName}`
+                        }
+                        className="px-4 rounded-[14px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-45"
+                        style={
+                          isSubjectArchived || !subjectMeta
+                            ? {
+                                backgroundColor: 'var(--bg-canvas)',
+                                border: '1px solid var(--border-subtle)',
+                                color: 'var(--text-secondary)',
+                              }
+                            : {
+                                background: 'var(--accent-gradient)',
+                                color: 'var(--accent-primary-contrast)',
+                                boxShadow: '0 6px 18px -6px var(--accent-glow)',
+                              }
+                        }
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Focar</span>
+                        <span>{isSubjectArchived ? 'Arquivada' : 'Focar'}</span>
                       </TactileButton>
                     </div>
                   </motion.div>
@@ -1032,6 +1069,10 @@ export function DiaDView() {
         activeSubjects={activeSubjects}
         allSubjects={subjects}
         defaultSleepHours={preferences.defaultSleepHours}
+        onGoToSubjects={() => {
+          setModalMode(null);
+          setActiveTab('materias');
+        }}
         onClose={() => setModalMode(null)}
         onSave={(payload) => {
           if (modalMode === 'edit' && activeProject) {
@@ -1070,6 +1111,7 @@ function DDayFormModal({
   activeSubjects,
   allSubjects,
   defaultSleepHours,
+  onGoToSubjects,
   onClose,
   onSave,
 }: {
@@ -1078,6 +1120,7 @@ function DDayFormModal({
   activeSubjects: Subject[];
   allSubjects: Subject[];
   defaultSleepHours: number;
+  onGoToSubjects: () => void;
   onClose: () => void;
   onSave: (payload: {
     title: string;
@@ -1300,6 +1343,29 @@ function DDayFormModal({
                 <X className="w-5 h-5" />
               </TactileButton>
             </div>
+
+            {/* Warning when no active subjects exist for new Dia D */}
+            {mode === 'create' && activeSubjects.length === 0 && (
+              <div
+                role="alert"
+                className="mt-4 bento-subcard p-3.5 rounded-[18px] border border-[var(--accent-coral)] bg-[var(--accent-coral-soft)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <p className="text-xs font-medium text-[var(--text-primary)] leading-snug">
+                  Cadastre pelo menos uma matéria ativa antes de criar um projeto Dia D.
+                </p>
+                <button
+                  type="button"
+                  onClick={onGoToSubjects}
+                  className="min-h-[38px] px-3.5 rounded-[12px] text-xs font-semibold shrink-0 cursor-pointer"
+                  style={{
+                    background: 'var(--accent-gradient)',
+                    color: 'var(--accent-primary-contrast)',
+                  }}
+                >
+                  Cadastrar Primeira Matéria
+                </button>
+              </div>
+            )}
 
             {/* Step 1: Date, Time, Sleep */}
             {step === 1 ? (

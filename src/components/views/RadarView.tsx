@@ -282,7 +282,7 @@ export function RadarView() {
             <button
               type="button"
               onClick={() => {
-                if (selectedSubject) {
+                if (selectedSubject && !selectedSubject.isArchived) {
                   startQuickSubjectSession(selectedSubject.id);
                 } else {
                   setActiveTab('hoje');
@@ -296,7 +296,9 @@ export function RadarView() {
               }}
             >
               <Play className="w-4 h-4 fill-current" />
-              Iniciar Primeira Sessão
+              {selectedSubject && !selectedSubject.isArchived
+                ? 'Iniciar Primeira Sessão'
+                : 'Cadastrar Matéria e Iniciar'}
             </button>
 
             <button
@@ -678,13 +680,20 @@ export function RadarView() {
         </div>
 
         <div className={`mt-4 grid ${insightsGridClass} gap-3.5`}>
-          {insights.map((insight) => (
-            <InsightCard
-              key={insight.id}
-              insight={insight}
-              onFocusSubject={startQuickSubjectSession}
-            />
-          ))}
+          {insights.map((insight) => {
+            const actionSub = insight.actionSubjectId
+              ? subjects.find((s) => s.id === insight.actionSubjectId)
+              : undefined;
+            const canFocus = Boolean(actionSub && !actionSub.isArchived);
+            return (
+              <InsightCard
+                key={insight.id}
+                insight={insight}
+                canFocus={canFocus}
+                onFocusSubject={startQuickSubjectSession}
+              />
+            );
+          })}
         </div>
       </BentoCard>
 
@@ -1453,9 +1462,11 @@ export function RadarView() {
 
 function InsightCard({
   insight,
+  canFocus,
   onFocusSubject,
 }: {
   insight: RadarDiagnosticInsight;
+  canFocus: boolean;
   onFocusSubject: (subjectId: string) => void;
 }) {
   const tone = getSeverityMeta(insight.severity);
@@ -1498,7 +1509,7 @@ function InsightCard({
         </p>
       </div>
 
-      {insight.actionSubjectId && (
+      {insight.actionSubjectId && canFocus && (
         <button
           type="button"
           onClick={() => onFocusSubject(insight.actionSubjectId!)}

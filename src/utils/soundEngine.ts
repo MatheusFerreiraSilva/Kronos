@@ -94,13 +94,6 @@ function resolveSoundEnabled(explicitFlag?: boolean): boolean {
           return parsed.soundEnabled;
         }
       }
-      const legacyRaw = window.localStorage.getItem('kronos_settings_v1');
-      if (legacyRaw) {
-        const parsed = JSON.parse(legacyRaw) as { soundEnabled?: boolean };
-        if (typeof parsed?.soundEnabled === 'boolean') {
-          return parsed.soundEnabled;
-        }
-      }
     } catch {
       // Ignore storage read errors
     }

@@ -55,6 +55,15 @@ export function MateriasView() {
   const [modalTarget, setModalTarget] = useState<'create' | Subject | null>(
     null,
   );
+  const [archiveFeedbackError, setArchiveFeedbackError] = useState<string | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!archiveFeedbackError) return;
+    const id = window.setTimeout(() => setArchiveFeedbackError(null), 5000);
+    return () => window.clearTimeout(id);
+  }, [archiveFeedbackError]);
 
   const archivedSubjects = useMemo(
     () => subjects.filter((s) => Boolean(s.isArchived)),
@@ -218,6 +227,15 @@ export function MateriasView() {
         </BentoCard>
       </div>
 
+      {archiveFeedbackError && (
+        <div
+          role="alert"
+          className="bento-subcard p-3.5 rounded-[16px] border border-[var(--accent-coral)] bg-[var(--accent-coral-soft)] text-xs font-medium text-[var(--accent-coral)]"
+        >
+          {archiveFeedbackError}
+        </div>
+      )}
+
       {/* Empty State when Archived or Active is Empty */}
       {displayedSubjects.length === 0 ? (
         <BentoCard className="p-8 text-center flex flex-col items-center justify-center gap-3">
@@ -232,6 +250,19 @@ export function MateriasView() {
               ? 'Ao arquivar uma disciplina, ela sai do Launcher diário e da criação de novas provas, mantendo todo o histórico preservado.'
               : 'Adicione sua primeira disciplina para começar a cronometrar sessões e calibrar o ritmo bayesiano.'}
           </p>
+          {viewFilter === 'active' && (
+            <TactileButton
+              onClick={() => setModalTarget('create')}
+              className="mt-2 px-4 rounded-[14px] text-xs font-semibold inline-flex items-center gap-1.5"
+              style={{
+                background: 'var(--accent-gradient)',
+                color: 'var(--accent-primary-contrast)',
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Cadastrar Primeira Matéria</span>
+            </TactileButton>
+          )}
         </BentoCard>
       ) : (
         /* Subjects Bento Grid */
@@ -434,7 +465,14 @@ export function MateriasView() {
                 <div className="relative z-10 mt-4 flex items-center justify-between gap-2">
                   {subject.isArchived ? (
                     <TactileButton
-                      onClick={() => toggleArchiveSubject(subject.id)}
+                      onClick={() => {
+                        const res = toggleArchiveSubject(subject.id);
+                        if (!res.ok && res.error) {
+                          setArchiveFeedbackError(res.error);
+                        } else {
+                          setArchiveFeedbackError(null);
+                        }
+                      }}
                       className="bento-subcard w-full px-4 rounded-[14px] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 hover:border-[var(--accent-primary)]"
                     >
                       <ArchiveRestore className="w-3.5 h-3.5 text-[var(--accent-lime-text)]" />
@@ -496,8 +534,12 @@ export function MateriasView() {
           setModalTarget(null);
         }}
         onToggleArchive={(subjectId) => {
-          toggleArchiveSubject(subjectId);
-          setModalTarget(null);
+          const res = toggleArchiveSubject(subjectId);
+          if (res.ok) {
+            setArchiveFeedbackError(null);
+            setModalTarget(null);
+          }
+          return res;
         }}
       />
     </motion.div>
@@ -530,7 +572,7 @@ function SubjectFormModal({
       weeklyGoalMinutes: number;
     },
   ) => void;
-  onToggleArchive: (subjectId: string) => void;
+  onToggleArchive: (subjectId: string) => { ok: boolean; error?: string };
 }) {
   const isOpen = target !== null;
   const editingSubject = target && target !== 'create' ? target : null;
@@ -738,7 +780,12 @@ function SubjectFormModal({
                 <div className="pt-2">
                   <button
                     type="button"
-                    onClick={() => onToggleArchive(editingSubject.id)}
+                    onClick={() => {
+                      const res = onToggleArchive(editingSubject.id);
+                      if (!res.ok && res.error) {
+                        setError(res.error);
+                      }
+                    }}
                     className="bento-subcard w-full min-h-[44px] px-4 rounded-[14px] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {editingSubject.isArchived ? (

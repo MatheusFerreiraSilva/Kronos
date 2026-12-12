@@ -142,12 +142,13 @@ export function FocusModeView() {
     if (
       activeTimer.mode === 'countdown' &&
       activeTimer.targetSeconds > 0 &&
-      decomposed.isOvertime &&
-      !completedAlertFiredRef.current
+      elapsed >= activeTimer.targetSeconds
     ) {
-      completedAlertFiredRef.current = true;
-      playTimerCompleteChime(preferences.soundEnabled);
-      triggerHapticPattern(hapticEnabled, [200, 100, 200]);
+      if (!completedAlertFiredRef.current) {
+        completedAlertFiredRef.current = true;
+        playTimerCompleteChime(preferences.soundEnabled);
+        triggerHapticPattern(hapticEnabled, [200, 100, 200]);
+      }
 
       if (!preferences.autoOvertimeEnabled) {
         pauseTimer({
@@ -335,7 +336,7 @@ export function FocusModeView() {
           exit={{ opacity: 0, y: 16 }}
           role="region"
           aria-label="Cronômetro em segundo plano"
-          className="bento-card bento-card-glow fixed bottom-24 sm:bottom-24 lg:bottom-6 right-4 lg:right-8 z-40 px-3.5 py-2.5 rounded-full flex items-center gap-3 max-w-[calc(100vw-32px)]"
+          className="bento-card bento-card-glow fixed bottom-24 sm:bottom-24 lg:bottom-6 right-4 lg:right-8 z-20 px-3.5 py-2.5 rounded-full flex items-center gap-3 max-w-[calc(100vw-32px)]"
         >
           <span
             className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -411,7 +412,7 @@ export function FocusModeView() {
         transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
         role="region"
         aria-label="Modo Foco Imersivo"
-        className="fixed inset-0 z-50 flex flex-col justify-between overflow-y-auto px-4 sm:px-8 py-5 sm:py-7 safe-pt safe-pb"
+        className="fixed inset-0 z-[60] flex flex-col justify-between overflow-y-auto px-4 sm:px-8 py-5 sm:py-7 safe-pt safe-pb"
         style={{
           backgroundColor: oledPure ? '#000000' : 'var(--bg-canvas)',
           backgroundImage: oledPure ? 'none' : 'var(--canvas-aura)',
@@ -484,7 +485,11 @@ export function FocusModeView() {
             ) : (
               <span className="bento-subcard px-4 py-1.5 rounded-full text-xs font-semibold tracking-[0.06em] uppercase text-[var(--text-secondary)]">
                 {isPaused
-                  ? 'Sessão Pausada'
+                  ? activeTimer.mode === 'countdown' &&
+                    !preferences.autoOvertimeEnabled &&
+                    decomposed.remainingSeconds === 0
+                    ? 'Bloco Concluído · 00:00'
+                    : 'Sessão Pausada'
                   : activeTimer.mode === 'countdown'
                     ? 'Contagem Regressiva Ativa'
                     : 'Cronômetro Progressivo'}

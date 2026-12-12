@@ -35,7 +35,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
           exit={{ opacity: 0, scale: 1.02 }}
           transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
           onClick={() => setVisible(false)}
-          className="fixed inset-0 z-[100] bg-[#0D0D0F] flex flex-col items-center justify-center px-6 select-none"
+          className="fixed inset-0 z-[80] bg-[#0D0D0F] flex flex-col items-center justify-center px-6 select-none"
           aria-label="Inicializando KRONOS"
         >
           <motion.div

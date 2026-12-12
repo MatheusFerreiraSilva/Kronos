@@ -34,13 +34,20 @@ import {
 } from '../data/seedData';
 import { unlockAudioContext } from '../utils/soundEngine';
 import {
+  ACTIVE_TIMER_STORAGE_KEY,
+  cleanupLegacyStorageKeys,
+  DDAY_STORAGE_KEY,
   DEFAULT_USER_PREFERENCES,
   DISABLE_SEED_STORAGE_KEY,
   filterOutDemoData,
+  KRONOS_SCHEMA_VERSION,
   normalizePreferences,
   PREFERENCES_STORAGE_KEY,
   preferencesToLegacySettings,
+  sanitizeActiveTimer,
   serializeBackupPayload,
+  SESSIONS_STORAGE_KEY,
+  SUBJECTS_STORAGE_KEY,
   validateAndParseBackupJSON,
   type BackupImportResult,
 } from '../utils/backupAndReset';
@@ -62,13 +69,6 @@ import {
   getThemeMetaColor,
   priorityLevelToSubjectPriority,
 } from '../utils/telemetry';
-
-const ATMOSPHERE_STORAGE_KEY = 'kronos.atmosphere';
-const SESSIONS_STORAGE_KEY = 'kronos_sessions_v1';
-const ACTIVE_TIMER_STORAGE_KEY = 'kronos_active_timer_v1';
-const SUBJECTS_STORAGE_KEY = 'kronos_subjects_v1';
-const DDAY_STORAGE_KEY = 'kronos_dday_v1';
-const SETTINGS_STORAGE_KEY = 'kronos_settings_v1';
 
 interface AddSubjectPayload {
   name: string;
@@ -117,7 +117,9 @@ interface AppContextValue {
   addSubject: (payload: AddSubjectPayload) => Subject;
   updateSubject: (subjectId: string, partial: UpdateSubjectPayload) => void;
   updateSubjectPriority: (subjectId: string, priority: PriorityLevel) => void;
-  toggleArchiveSubject: (subjectId: string) => void;
+  toggleArchiveSubject: (
+    subjectId: string,
+  ) => { ok: boolean; error?: string };
   subjectKPIs: Map<string, SubjectAnalyticsKPI>;
   ddayProjects: DDayProject[];
   computedDDayProjects: DDayProjectComputed[];
@@ -226,24 +228,58 @@ function readInitialPreferences(): UserPreferences {
     () => null,
   );
   const legacySettings = safeReadJson<Partial<UserSettings> | null>(
-    SETTINGS_STORAGE_KEY,
+    'kronos_settings_v1',
     () => null,
   );
   let legacyAtmosphere: string | null = null;
   try {
-    legacyAtmosphere = window.localStorage.getItem(ATMOSPHERE_STORAGE_KEY);
+    legacyAtmosphere =
+      window.localStorage.getItem('kronos.atmosphere') ??
+      window.localStorage.getItem('kronos_atmosphere');
   } catch {
     legacyAtmosphere = null;
   }
-  return normalizePreferences(rawPrefs, legacySettings, legacyAtmosphere);
+  const normalized = normalizePreferences(
+    rawPrefs,
+    legacySettings,
+    legacyAtmosphere,
+  );
+  const migrated: UserPreferences = {
+    ...normalized,
+    updatedAt: normalized.updatedAt ?? new Date().toISOString(),
+    schemaVersion: KRONOS_SCHEMA_VERSION,
+  };
+  safeWriteJson(PREFERENCES_STORAGE_KEY, migrated);
+  cleanupLegacyStorageKeys();
+  return migrated;
 }
 
 function normalizePersistedSubjects(raw: Subject[]): Subject[] {
+  const nowIso = new Date().toISOString();
   return raw.map((sub) => ({
     ...sub,
     defaultPriority:
       sub.defaultPriority ?? priorityLevelToSubjectPriority(sub.priority),
     isArchived: Boolean(sub.isArchived),
+    updatedAt: sub.updatedAt ?? nowIso,
+    schemaVersion: KRONOS_SCHEMA_VERSION,
+  }));
+}
+
+function normalizePersistedDDays(raw: DDayProject[]): DDayProject[] {
+  const nowIso = new Date().toISOString();
+  return raw.map((proj) => ({
+    ...proj,
+    updatedAt: proj.updatedAt ?? proj.createdAt ?? nowIso,
+    schemaVersion: KRONOS_SCHEMA_VERSION,
+  }));
+}
+
+function normalizePersistedSessions(raw: StudySession[]): StudySession[] {
+  return raw.map((sess) => ({
+    ...sess,
+    updatedAt: sess.updatedAt ?? sess.endedAt ?? sess.startedAt,
+    schemaVersion: KRONOS_SCHEMA_VERSION,
   }));
 }
 
@@ -265,8 +301,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (seedDisabled) {
       return [];
     }
-    safeWriteJson(SUBJECTS_STORAGE_KEY, INITIAL_SUBJECTS);
-    return normalizePersistedSubjects(INITIAL_SUBJECTS);
+    const initial = normalizePersistedSubjects(INITIAL_SUBJECTS);
+    safeWriteJson(SUBJECTS_STORAGE_KEY, initial);
+    return initial;
   });
 
   const [selectedSubjectId, setSelectedSubjectIdState] = useState<string>(
@@ -281,12 +318,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       () => null,
     );
     if (Array.isArray(existing)) {
-      return existing;
+      return normalizePersistedDDays(existing);
     }
     if (seedDisabled) {
       return [];
     }
-    const seeded = createInitialDDayProjects(new Date());
+    const seeded = normalizePersistedDDays(createInitialDDayProjects(new Date()));
     safeWriteJson(DDAY_STORAGE_KEY, seeded);
     return seeded;
   });
@@ -305,22 +342,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
       () => null,
     );
     if (Array.isArray(existing)) {
-      return existing;
+      return normalizePersistedSessions(existing);
     }
     if (seedDisabled) {
       return [];
     }
-    const seeded = createInitialSessions(new Date());
+    const seeded = normalizePersistedSessions(createInitialSessions(new Date()));
     safeWriteJson(SESSIONS_STORAGE_KEY, seeded);
     return seeded;
   });
 
-  const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(() =>
-    safeReadJson<ActiveTimerState | null>(
-      ACTIVE_TIMER_STORAGE_KEY,
-      () => null,
-    ),
-  );
+  const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(() => {
+    const rawTimer = safeReadJson<unknown>(ACTIVE_TIMER_STORAGE_KEY, () => null);
+    const activeSubIds = new Set(
+      rawSubjects.filter((s) => !s.isArchived).map((s) => s.id),
+    );
+    const valid = sanitizeActiveTimer(rawTimer, activeSubIds);
+    if (!valid && rawTimer !== null) {
+      safeWriteJson(ACTIVE_TIMER_STORAGE_KEY, null);
+    }
+    return valid;
+  });
   const [isFocusMinimized, setIsFocusMinimized] = useState<boolean>(false);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -357,21 +399,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     safeWriteJson(PREFERENCES_STORAGE_KEY, preferences);
-    safeWriteJson(SETTINGS_STORAGE_KEY, preferencesToLegacySettings(preferences));
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(
-          ATMOSPHERE_STORAGE_KEY,
-          preferences.atmosphere,
-        );
-      } catch {
-        // Ignore storage write errors
-      }
-    }
   }, [preferences]);
 
   const updatePreferences = useCallback((partial: Partial<UserPreferences>) => {
-    setPreferences((prev) => normalizePreferences({ ...prev, ...partial }));
+    setPreferences((prev) => ({
+      ...normalizePreferences({ ...prev, ...partial }),
+      updatedAt: new Date().toISOString(),
+      schemaVersion: KRONOS_SCHEMA_VERSION,
+    }));
   }, []);
 
   const setAtmosphere = useCallback(
@@ -494,6 +529,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const id = `sub-${Date.now().toString(36)}-${Math.random()
       .toString(36)
       .slice(2, 6)}`;
+    const nowIso = new Date().toISOString();
     const newSubject: Subject = {
       id,
       name: payload.name.trim(),
@@ -507,6 +543,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       targetSharePercent: 15,
       consistencyPercent: 100,
       sessionsCount: 0,
+      updatedAt: nowIso,
+      schemaVersion: KRONOS_SCHEMA_VERSION,
     };
     setRawSubjects((prev) => [...prev, newSubject]);
     setSelectedSubjectIdState(id);
@@ -515,6 +553,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateSubject = useCallback(
     (subjectId: string, partial: UpdateSubjectPayload) => {
+      const nowIso = new Date().toISOString();
       setRawSubjects((prev) =>
         prev.map((s) => {
           if (s.id !== subjectId) return s;
@@ -531,6 +570,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 : s.shortCode,
             priority: nextPriority,
             defaultPriority: priorityLevelToSubjectPriority(nextPriority),
+            updatedAt: nowIso,
+            schemaVersion: KRONOS_SCHEMA_VERSION,
           };
         }),
       );
@@ -545,13 +586,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [updateSubject],
   );
 
-  const toggleArchiveSubject = useCallback((subjectId: string) => {
-    setRawSubjects((prev) =>
-      prev.map((s) =>
-        s.id === subjectId ? { ...s, isArchived: !s.isArchived } : s,
-      ),
-    );
-  }, []);
+  const toggleArchiveSubject = useCallback(
+    (subjectId: string): { ok: boolean; error?: string } => {
+      const target = rawSubjects.find((s) => s.id === subjectId);
+      if (!target) {
+        return { ok: false, error: 'Disciplina não encontrada.' };
+      }
+      if (!target.isArchived && activeTimer?.subjectId === subjectId) {
+        return {
+          ok: false,
+          error:
+            'Encerre ou descarte o cronômetro ativo desta matéria antes de arquivá-la.',
+        };
+      }
+      const nowIso = new Date().toISOString();
+      setRawSubjects((prev) =>
+        prev.map((s) =>
+          s.id === subjectId
+            ? {
+                ...s,
+                isArchived: !s.isArchived,
+                updatedAt: nowIso,
+                schemaVersion: KRONOS_SCHEMA_VERSION,
+              }
+            : s,
+        ),
+      );
+      return { ok: true };
+    },
+    [rawSubjects, activeTimer?.subjectId],
+  );
 
   // Reactive Dia D Computed Projects
   const computedDDayProjects = useMemo(
@@ -578,15 +642,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const id = `dday-${Date.now().toString(36)}-${Math.random()
       .toString(36)
       .slice(2, 5)}`;
+    const nowIso = new Date().toISOString();
     const newProject: DDayProject = {
       id,
       title: payload.title.trim(),
       subtitle: payload.subtitle?.trim() || undefined,
       examDateTime: payload.examDateTime,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
       dailySleepHours: Math.min(14, Math.max(0, payload.dailySleepHours)),
       subjects: payload.subjects,
       status: 'active',
+      updatedAt: nowIso,
+      schemaVersion: KRONOS_SCHEMA_VERSION,
     };
     setDDayProjects((prev) => [newProject, ...prev]);
     setActiveDDayId(id);
@@ -595,8 +662,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateDDayProject = useCallback(
     (id: string, partial: Partial<Omit<DDayProject, 'id' | 'createdAt'>>) => {
+      const nowIso = new Date().toISOString();
       setDDayProjects((prev) =>
-        prev.map((p) => (p.id === id ? { ...p, ...partial } : p)),
+        prev.map((p) =>
+          p.id === id
+            ? {
+                ...p,
+                ...partial,
+                updatedAt: nowIso,
+                schemaVersion: KRONOS_SCHEMA_VERSION,
+              }
+            : p,
+        ),
       );
     },
     [],
@@ -613,12 +690,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleArchiveDDayProject = useCallback((id: string) => {
+    const nowIso = new Date().toISOString();
     setDDayProjects((prev) =>
       prev.map((p) =>
         p.id === id
           ? {
               ...p,
               status: p.status === 'archived' ? 'active' : 'archived',
+              updatedAt: nowIso,
+              schemaVersion: KRONOS_SCHEMA_VERSION,
             }
           : p,
       ),
@@ -632,6 +712,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const startTimer = useCallback(
     (subjectId: string, mode: TimerMode, targetMinutes?: number) => {
       if (!subjectId) return;
+      const validSubject = rawSubjects.find(
+        (s) => s.id === subjectId && !s.isArchived,
+      );
+      if (!validSubject) return;
+
       const resolvedMinutes =
         mode === 'countdown'
           ? Math.max(1, targetMinutes ?? preferences.defaultFocusMinutes)
@@ -656,16 +741,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setTransientOrbState(null);
       setOrbPulseNonce((n) => n + 1);
     },
-    [preferences.defaultFocusMinutes],
+    [rawSubjects, preferences.defaultFocusMinutes],
   );
 
   const startQuickSubjectSession = useCallback(
     (subjectId: string) => {
       if (!subjectId) return;
+      const validSubject = rawSubjects.find(
+        (s) => s.id === subjectId && !s.isArchived,
+      );
+      if (!validSubject) return;
       unlockAudioContext();
       startTimer(subjectId, 'countdown', preferences.defaultFocusMinutes);
     },
-    [startTimer, preferences.defaultFocusMinutes],
+    [rawSubjects, startTimer, preferences.defaultFocusMinutes],
   );
 
   const pauseTimer = useCallback(
@@ -778,6 +867,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         Math.max(wallEndMs, activeTimer.startedAt + safeTotalSeconds * 1000),
       );
 
+      const endedIso = endDate.toISOString();
       const newSession: StudySession = {
         id: `sess-${Date.now().toString(36)}-${Math.random()
           .toString(36)
@@ -785,7 +875,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         subjectId: activeTimer.subjectId,
         mode: activeTimer.mode,
         startedAt: startDate.toISOString(),
-        endedAt: endDate.toISOString(),
+        endedAt: endedIso,
         hourOfDay: startDate.getHours(),
         dayOfWeek: startDate.getDay(),
         plannedSeconds,
@@ -798,6 +888,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         subjectiveFocus,
         realQuality: quality.realQuality,
         effectiveSeconds: Math.round(safeTotalSeconds * quality.realQuality),
+        updatedAt: endedIso,
+        schemaVersion: KRONOS_SCHEMA_VERSION,
       };
 
       // Single Source of Truth: pushing to sessions[] reactively updates Hoje, Dia D, Radar & Matérias
@@ -914,6 +1006,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const factoryResetAllData = useCallback(() => {
     setSeedDisabledInStorage();
+    cleanupLegacyStorageKeys();
 
     setActiveTimer(null);
     setIsFocusMinimized(false);
@@ -928,6 +1021,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setPreferences((prev) => ({
       ...DEFAULT_USER_PREFERENCES,
       atmosphere: prev.atmosphere,
+      updatedAt: new Date().toISOString(),
+      schemaVersion: KRONOS_SCHEMA_VERSION,
     }));
     setActiveTab('hoje');
     setOrbPulseNonce((n) => n + 1);

@@ -58,6 +58,8 @@ export interface StudySession {
   subjectiveFocus: SubjectiveFocusScore;
   realQuality: number; // [0, 1]
   effectiveSeconds: number;
+  updatedAt?: string;
+  schemaVersion?: 1;
 }
 
 export type SubjectPriority = 'low' | 'medium' | 'high';
@@ -75,6 +77,8 @@ export interface Subject {
   targetSharePercent: number;
   consistencyPercent: number;
   sessionsCount: number;
+  updatedAt?: string;
+  schemaVersion?: 1;
 }
 
 export interface DDaySubjectAllocation {
@@ -94,6 +98,8 @@ export interface DDayProject {
   dailySleepHours: number; // default 8
   subjects: DDaySubjectAllocation[];
   status: DDayStatus;
+  updatedAt?: string;
+  schemaVersion?: 1;
 }
 
 export interface DDayTimeTelemetry {
@@ -195,6 +201,8 @@ export interface UserPreferences {
   soundEnabled: boolean; // default: true
   defaultSleepHours: number; // default: 8
   hapticEnabled?: boolean;
+  updatedAt?: string;
+  schemaVersion?: 1;
 }
 
 export interface FocusPreviewSession {
