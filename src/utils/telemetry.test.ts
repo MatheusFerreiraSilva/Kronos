@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ATMOSPHERES,
   addDaysToIso,
   calculateFocusProgress,
   computeDonutSegments,
@@ -8,9 +9,12 @@ import {
   formatCountdownTag,
   formatDynamicTitle,
   formatMinutesToClock,
+  getAtmosphereBaseTheme,
   getDaysRemaining,
+  getGreetingByHour,
   getMomentumLabel,
   getThemeMetaColor,
+  isValidAtmosphereId,
   resolveBrandAsset,
   sortAllocationsByPriority,
   validateNewExamInput,
@@ -154,8 +158,12 @@ test('resolveBrandAsset selects dark, light, lime, split, and pwa assets accurat
 });
 
 test('getThemeMetaColor and formatDynamicTitle sync browser chrome cleanly', () => {
-  assert.equal(getThemeMetaColor('dark'), '#0D0D0F');
-  assert.equal(getThemeMetaColor('light'), '#F4F5F7');
+  assert.equal(getThemeMetaColor('dark'), '#08080A');
+  assert.equal(getThemeMetaColor('light'), '#F2F4F8');
+  assert.equal(getThemeMetaColor('obsidian-coral'), '#08080A');
+  assert.equal(getThemeMetaColor('midnight-cobalt'), '#070A12');
+  assert.equal(getThemeMetaColor('graphite-lime'), '#0A0C0B');
+  assert.equal(getThemeMetaColor('alabaster-studio'), '#F2F4F8');
   assert.equal(formatDynamicTitle(null, 'Farmacologia'), 'KRONOS • Cockpit');
   assert.equal(
     formatDynamicTitle({ durationMinutes: 30, modeLabel: 'Timer 30 min' }, 'Farmacologia'),
@@ -166,3 +174,20 @@ test('getThemeMetaColor and formatDynamicTitle sync browser chrome cleanly', () 
     '⏱ Livre • Semiologia — KRONOS',
   );
 });
+
+test('atmosphere catalog maps base themes and validates ids', () => {
+  assert.equal(ATMOSPHERES.length, 4);
+  assert.equal(getAtmosphereBaseTheme('obsidian-coral'), 'dark');
+  assert.equal(getAtmosphereBaseTheme('midnight-cobalt'), 'dark');
+  assert.equal(getAtmosphereBaseTheme('graphite-lime'), 'dark');
+  assert.equal(getAtmosphereBaseTheme('alabaster-studio'), 'light');
+  assert.equal(isValidAtmosphereId('midnight-cobalt'), true);
+  assert.equal(isValidAtmosphereId('unknown-theme'), false);
+});
+
+test('greetings keep exact spacing for morning, afternoon, and night', () => {
+  assert.equal(getGreetingByHour(8), 'Bom dia');
+  assert.equal(getGreetingByHour(14), 'Boa tarde');
+  assert.equal(getGreetingByHour(21), 'Boa noite');
+});
+

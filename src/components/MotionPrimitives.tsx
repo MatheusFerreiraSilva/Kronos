@@ -26,22 +26,38 @@ export const bentoItemVariants = {
 interface BentoCardProps extends HTMLMotionProps<'section'> {
   children: ReactNode;
   interactive?: boolean;
+  variant?: 'default' | 'glow' | 'hero';
   className?: string;
 }
 
 export function BentoCard({
   children,
   interactive = false,
+  variant = 'default',
   className = '',
   ...rest
 }: BentoCardProps) {
+  const variantClass =
+    variant === 'hero'
+      ? 'bento-hero-accent'
+      : variant === 'glow'
+        ? 'bento-card bento-card-glow'
+        : 'bento-card';
+
   return (
     <motion.section
       variants={bentoItemVariants}
-      whileHover={interactive ? { y: -2 } : undefined}
-      whileTap={interactive ? { scale: 0.975 } : undefined}
-      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-      className={`kronos-card p-5 sm:p-6 ${className}`}
+      whileHover={
+        interactive
+          ? {
+              y: -3,
+              transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+            }
+          : undefined
+      }
+      whileTap={interactive ? { scale: 0.98 } : undefined}
+      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+      className={`${variantClass} ${interactive ? 'bento-card-interactive' : ''} rounded-[28px] p-5 sm:p-6 ${className}`}
       {...rest}
     >
       {children}
@@ -66,7 +82,7 @@ export function TactileButton({
       whileHover={{ y: -2 }}
       whileTap={{ scale: 0.975 }}
       transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-      className={`min-h-[44px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${className}`}
+      className={`min-h-[44px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${className}`}
       {...rest}
     >
       {children}

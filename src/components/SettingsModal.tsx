@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Check,
   CheckCircle2,
   Download,
   Minus,
@@ -13,10 +14,9 @@ import {
 import { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { formatMinutesToClock } from '../utils/telemetry';
+import { ATMOSPHERES, formatMinutesToClock } from '../utils/telemetry';
 import { BrandLogo } from './BrandLogo';
 import { TactileButton } from './MotionPrimitives';
-import { ThemeIconAnimated } from './NavigationShell';
 
 const TIMER_PRESETS = [15, 25, 30, 45, 50, 60];
 
@@ -24,8 +24,8 @@ export function SettingsModal() {
   const {
     isSettingsOpen,
     setIsSettingsOpen,
-    theme,
-    setTheme,
+    atmosphere,
+    setAtmosphere,
     settings,
     updateSettings,
   } = useApp();
@@ -63,7 +63,7 @@ export function SettingsModal() {
           {/* Backdrop */}
           <div
             onClick={() => setIsSettingsOpen(false)}
-            className="fixed inset-0 bg-black/70"
+            className="fixed inset-0 bg-black/72"
             aria-hidden="true"
           />
 
@@ -73,25 +73,25 @@ export function SettingsModal() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.98 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 w-full sm:max-w-lg rounded-t-[26px] sm:rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto safe-pb"
+            className="bento-card relative z-10 w-full sm:max-w-xl rounded-t-[28px] sm:rounded-[28px] p-5 sm:p-6 max-h-[90vh] overflow-y-auto safe-pb"
           >
             {/* Header */}
             <div className="flex items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
               <div>
                 <h2
                   id="settings-title"
-                  className="text-lg font-semibold text-[var(--text-primary)]"
+                  className="font-display text-lg font-semibold text-[var(--text-primary)]"
                 >
                   Configurações
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Aparência, meta diária e comportamento tátil do cockpit
+                  Atmosfera visual, meta diária e comportamento do cockpit
                 </p>
               </div>
               <TactileButton
                 onClick={() => setIsSettingsOpen(false)}
                 aria-label="Fechar configurações"
-                className="min-w-[44px] min-h-[44px] rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                className="bento-subcard min-w-[44px] min-h-[44px] rounded-[14px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
                 <X className="w-5 h-5" />
               </TactileButton>
@@ -99,12 +99,12 @@ export function SettingsModal() {
 
             <div className="mt-5 space-y-6">
               {/* Brand Identity Split Duotone & PWA Install Bento Card */}
-              <div className="kronos-subcard p-4 space-y-3.5">
+              <div className="bento-subcard p-4 space-y-3.5">
                 <div className="flex items-start gap-4">
                   <BrandLogo variant="split" size="lg" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-sm font-bold tracking-[0.12em] text-[var(--text-primary)]">
+                      <h3 className="font-display text-sm font-bold tracking-[0.12em] text-[var(--text-primary)]">
                         KRONOS PWA
                       </h3>
                       <span className="text-[11px] font-medium text-[var(--text-secondary)]">
@@ -134,7 +134,12 @@ export function SettingsModal() {
                           setShowInstallGuide((prev) => !prev);
                         }
                       }}
-                      className="w-full px-4 rounded-[14px] bg-[var(--accent-lime)] text-[var(--accent-lime-contrast)] text-sm font-semibold flex items-center justify-center gap-2"
+                      className="w-full px-4 rounded-[14px] text-sm font-semibold flex items-center justify-center gap-2"
+                      style={{
+                        background: 'var(--accent-gradient)',
+                        color: 'var(--accent-primary-contrast)',
+                        boxShadow: '0 10px 24px -10px var(--accent-glow)',
+                      }}
                     >
                       {isIOS ? (
                         <Share className="w-4 h-4 shrink-0" />
@@ -153,7 +158,7 @@ export function SettingsModal() {
                           transition={{ duration: 0.2 }}
                           className="overflow-hidden"
                         >
-                          <div className="p-3 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)] leading-relaxed">
+                          <div className="p-3 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-secondary)] leading-relaxed">
                             {isIOS ? (
                               <span>
                                 No Safari (iOS/iPadOS): toque em{' '}
@@ -189,54 +194,92 @@ export function SettingsModal() {
                 )}
               </div>
 
-              {/* Theme Switcher */}
+              {/* 4-Atmosphere Visual Matrix */}
               <div>
-                <span className="block text-sm font-medium text-[var(--text-primary)] mb-2.5">
-                  Tema de Superfície
-                </span>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setTheme('dark')}
-                    aria-pressed={theme === 'dark'}
-                    className={`min-h-[52px] px-4 py-3 rounded-[14px] border text-left transition-all cursor-pointer flex items-center justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)] ${
-                      theme === 'dark'
-                        ? 'border-[var(--accent-lime-text)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <div>
-                      <div className="text-sm font-semibold">Obsidian Dark</div>
-                      <div className="text-xs text-[var(--text-secondary)]">
-                        Baixa fadiga ocular
-                      </div>
-                    </div>
-                    <ThemeIconAnimated theme="dark" />
-                  </button>
+                <div className="flex items-baseline justify-between gap-2 mb-3">
+                  <span className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                    Atmosfera & Identidade Visual
+                  </span>
+                  <span className="text-[11px] text-[var(--text-secondary)]">
+                    Sincronizada em todo o cockpit
+                  </span>
+                </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setTheme('light')}
-                    aria-pressed={theme === 'light'}
-                    className={`min-h-[52px] px-4 py-3 rounded-[14px] border text-left transition-all cursor-pointer flex items-center justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)] ${
-                      theme === 'light'
-                        ? 'border-[var(--accent-lime-text)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <div>
-                      <div className="text-sm font-semibold">Alabaster Light</div>
-                      <div className="text-xs text-[var(--text-secondary)]">
-                        Contraste diurno
-                      </div>
-                    </div>
-                    <ThemeIconAnimated theme="light" />
-                  </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {ATMOSPHERES.map((item) => {
+                    const isSelected = atmosphere === item.id;
+                    const isLight = item.baseTheme === 'light';
+                    return (
+                      <motion.button
+                        key={item.id}
+                        type="button"
+                        whileTap={{ scale: 0.98 }}
+                        onClick={() => setAtmosphere(item.id)}
+                        aria-pressed={isSelected}
+                        className={`bento-subcard p-3.5 text-left cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                          isSelected
+                            ? 'ring-2 ring-[var(--accent-primary)] border-transparent'
+                            : 'hover:border-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {/* Mini Cockpit Surface Preview */}
+                        <div
+                          className="h-14 rounded-[12px] p-2 flex items-center justify-between gap-2 border mb-2.5"
+                          style={{
+                            backgroundColor: item.canvasColor,
+                            borderColor: isLight
+                              ? 'rgba(15, 23, 42, 0.08)'
+                              : 'rgba(255, 255, 255, 0.09)',
+                          }}
+                        >
+                          <div
+                            className="h-full flex-1 rounded-[8px] px-2.5 flex items-center justify-between border"
+                            style={{
+                              background: item.surfacePreview,
+                              borderColor: isLight
+                                ? 'rgba(15, 23, 42, 0.08)'
+                                : 'rgba(255, 255, 255, 0.1)',
+                            }}
+                          >
+                            <span
+                              className="h-2 w-10 rounded-full"
+                              style={{
+                                background: `linear-gradient(90deg, ${item.accentPrimary}, ${item.accentPrimaryEnd})`,
+                              }}
+                            />
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{ backgroundColor: item.accentSecondary }}
+                            />
+                          </div>
+
+                          {isSelected && (
+                            <span
+                              className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
+                              style={{
+                                backgroundColor: item.accentPrimary,
+                                color: isLight || item.id === 'obsidian-coral' || item.id === 'midnight-cobalt' ? '#FFFFFF' : '#0A0C0B',
+                              }}
+                            >
+                              <Check className="w-3 h-3" />
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                          {item.name}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                          {item.description}
+                        </div>
+                      </motion.button>
+                    );
+                  })}
                 </div>
               </div>
 
               {/* Daily Focus Goal */}
-              <div className="kronos-subcard p-4">
+              <div className="bento-subcard p-4">
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <div className="text-sm font-medium text-[var(--text-primary)]">
@@ -254,7 +297,7 @@ export function SettingsModal() {
                     >
                       <Minus className="w-4 h-4" />
                     </TactileButton>
-                    <span className="font-mono-tabular text-base font-semibold text-[var(--text-primary)] min-w-[60px] text-center">
+                    <span className="font-display-tabular text-base font-bold text-[var(--text-primary)] min-w-[60px] text-center">
                       {formatMinutesToClock(settings.dailyGoalMinutes)}
                     </span>
                     <TactileButton
@@ -285,11 +328,19 @@ export function SettingsModal() {
                           updateSettings({ defaultTimerMinutes: minutes })
                         }
                         aria-pressed={active}
-                        className={`min-h-[44px] rounded-[14px] border text-sm font-mono-tabular font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)] ${
+                        className={`min-h-[44px] rounded-[14px] border text-sm font-display-tabular font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
                           active
-                            ? 'bg-[var(--accent-blue)] text-white border-[var(--accent-blue)]'
+                            ? 'text-white border-transparent'
                             : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                         }`}
+                        style={
+                          active
+                            ? {
+                                background: 'var(--accent-gradient)',
+                                color: 'var(--accent-primary-contrast)',
+                              }
+                            : undefined
+                        }
                       >
                         {minutes}m
                       </motion.button>
@@ -350,7 +401,7 @@ function ToggleRow({
   onToggle: () => void;
 }) {
   return (
-    <div className="kronos-subcard px-4 py-3 flex items-center justify-between gap-4">
+    <div className="bento-subcard px-4 py-3 flex items-center justify-between gap-4">
       <div className="flex items-center gap-3 min-w-0">
         <Icon className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />
         <div className="min-w-0">
@@ -369,7 +420,7 @@ function ToggleRow({
         aria-checked={checked}
         aria-label={title}
         onClick={onToggle}
-        className={`relative min-h-[44px] min-w-[54px] flex items-center px-1 rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]`}
+        className="relative min-h-[44px] min-w-[54px] flex items-center px-1 rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
       >
         <span
           className={`w-12 h-7 rounded-full transition-colors flex items-center px-1 ${

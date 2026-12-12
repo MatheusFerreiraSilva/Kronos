@@ -2,6 +2,12 @@ export type TabId = 'hoje' | 'dia-d' | 'radar' | 'materias';
 
 export type ThemeMode = 'dark' | 'light';
 
+export type AtmosphereId =
+  | 'obsidian-coral'
+  | 'midnight-cobalt'
+  | 'graphite-lime'
+  | 'alabaster-studio';
+
 export type PriorityLevel = 'Baixa' | 'Média' | 'Crítica';
 
 export type FocusLaunchMode = 'stopwatch' | 'timer30' | 'block50';

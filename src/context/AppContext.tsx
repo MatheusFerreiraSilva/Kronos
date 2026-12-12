@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import type {
+  AtmosphereId,
   CircadianSlot,
   ExamProject,
   FocusLaunchMode,
@@ -29,10 +30,16 @@ import {
   INITIAL_WEEKLY_PULSE,
 } from '../data/seedData';
 import {
+  ATMOSPHERE_MAP,
+  type AtmosphereMeta,
   deriveShortCode,
   formatDynamicTitle,
+  getAtmosphereBaseTheme,
   getThemeMetaColor,
+  isValidAtmosphereId,
 } from '../utils/telemetry';
+
+const ATMOSPHERE_STORAGE_KEY = 'kronos.atmosphere';
 
 interface AddSubjectPayload {
   name: string;
@@ -50,6 +57,9 @@ interface AddExamPayload {
 interface AppContextValue {
   activeTab: TabId;
   setActiveTab: (tab: TabId) => void;
+  atmosphere: AtmosphereId;
+  activeAtmosphereMeta: AtmosphereMeta;
+  setAtmosphere: (atmosphere: AtmosphereId) => void;
   theme: ThemeMode;
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
@@ -84,9 +94,22 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+function readPersistedAtmosphere(): AtmosphereId {
+  if (typeof window === 'undefined') return 'obsidian-coral';
+  try {
+    const stored = window.localStorage.getItem(ATMOSPHERE_STORAGE_KEY);
+    if (isValidAtmosphereId(stored)) return stored;
+  } catch {
+    // Ignore storage read errors in restricted environments
+  }
+  return 'obsidian-coral';
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [activeTab, setActiveTab] = useState<TabId>('hoje');
-  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [atmosphere, setAtmosphereState] = useState<AtmosphereId>(
+    readPersistedAtmosphere,
+  );
   const [subjects, setSubjects] = useState<Subject[]>(INITIAL_SUBJECTS);
   const [selectedSubjectId, setSelectedSubjectIdState] = useState<string>(
     INITIAL_SUBJECTS[0].id,
@@ -104,9 +127,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     useState<boolean>(false);
   const [orbPulseNonce, setOrbPulseNonce] = useState<number>(0);
 
-  // Sync `.light` class on root <html> + dynamic browser <meta name="theme-color">
+  const theme = getAtmosphereBaseTheme(atmosphere);
+  const activeAtmosphereMeta = ATMOSPHERE_MAP[atmosphere];
+
+  const setAtmosphere = useCallback((next: AtmosphereId) => {
+    setAtmosphereState(next);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(ATMOSPHERE_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage write errors in restricted environments
+      }
+    }
+  }, []);
+
+  const setTheme = useCallback(
+    (nextTheme: ThemeMode) => {
+      setAtmosphere(
+        nextTheme === 'light' ? 'alabaster-studio' : 'obsidian-coral',
+      );
+    },
+    [setAtmosphere],
+  );
+
+  // Sync data-atmosphere, `.light`/`.dark` class on root <html> + dynamic browser <meta name="theme-color">
   useEffect(() => {
     const root = document.documentElement;
+    root.dataset.atmosphere = atmosphere;
     if (theme === 'light') {
       root.classList.add('light');
       root.classList.remove('dark');
@@ -117,13 +164,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', getThemeMetaColor(theme));
+      metaTheme.setAttribute('content', getThemeMetaColor(atmosphere));
     }
-  }, [theme]);
+  }, [atmosphere, theme]);
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
+    setAtmosphere(theme === 'dark' ? 'alabaster-studio' : 'obsidian-coral');
+  }, [theme, setAtmosphere]);
 
   const toggleGoalSimulation = useCallback(() => {
     setIsGoalSimulationActive((prev) => !prev);
@@ -255,6 +302,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       activeTab,
       setActiveTab,
+      atmosphere,
+      activeAtmosphereMeta,
+      setAtmosphere,
       theme,
       setTheme,
       toggleTheme,
@@ -288,7 +338,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }),
     [
       activeTab,
+      atmosphere,
+      activeAtmosphereMeta,
+      setAtmosphere,
       theme,
+      setTheme,
       toggleTheme,
       subjects,
       selectedSubjectId,

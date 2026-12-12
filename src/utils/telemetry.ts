@@ -1,7 +1,9 @@
 import type {
+  AtmosphereId,
   ExamSubjectAllocation,
   PriorityLevel,
   Subject,
+  ThemeMode,
 } from '../types/kronos';
 
 const PRIORITY_RANK: Record<PriorityLevel, number> = {
@@ -313,8 +315,92 @@ export function resolveBrandAsset(
   };
 }
 
-export function getThemeMetaColor(theme: 'dark' | 'light'): string {
-  return theme === 'light' ? '#F4F5F7' : '#0D0D0F';
+export interface AtmosphereMeta {
+  id: AtmosphereId;
+  name: string;
+  shortName: string;
+  description: string;
+  baseTheme: ThemeMode;
+  canvasColor: string;
+  surfacePreview: string;
+  accentPrimary: string;
+  accentPrimaryEnd: string;
+  accentSecondary: string;
+}
+
+export const ATMOSPHERES: AtmosphereMeta[] = [
+  {
+    id: 'obsidian-coral',
+    name: 'Obsidian & Solar Coral',
+    shortName: 'Obsidian Coral',
+    description: 'Padrão noturno · Coral solar e lima',
+    baseTheme: 'dark',
+    canvasColor: '#08080A',
+    surfacePreview: 'linear-gradient(155deg, #1B1B22 0%, #121216 100%)',
+    accentPrimary: '#FF4D4D',
+    accentPrimaryEnd: '#FF8A5B',
+    accentSecondary: '#C8F53B',
+  },
+  {
+    id: 'midnight-cobalt',
+    name: 'Midnight & Electric Periwinkle',
+    shortName: 'Midnight Cobalt',
+    description: 'Foco profundo · Índigo e ciano ártico',
+    baseTheme: 'dark',
+    canvasColor: '#070A12',
+    surfacePreview: 'linear-gradient(155deg, #151B2E 0%, #0E1220 100%)',
+    accentPrimary: '#5E6AD2',
+    accentPrimaryEnd: '#8B5CF6',
+    accentSecondary: '#38BDF8',
+  },
+  {
+    id: 'graphite-lime',
+    name: 'Graphite & Volt Lime',
+    shortName: 'Graphite Lime',
+    description: 'Telemetria esportiva · Lima volt',
+    baseTheme: 'dark',
+    canvasColor: '#0A0C0B',
+    surfacePreview: 'linear-gradient(155deg, #171C19 0%, #101412 100%)',
+    accentPrimary: '#C8F53B',
+    accentPrimaryEnd: '#34D399',
+    accentSecondary: '#FF5C5C',
+  },
+  {
+    id: 'alabaster-studio',
+    name: 'Alabaster & Studio Coral',
+    shortName: 'Alabaster Studio',
+    description: 'Estúdio diurno · Contraste cristalino',
+    baseTheme: 'light',
+    canvasColor: '#F2F4F8',
+    surfacePreview: 'linear-gradient(160deg, #FFFFFF 0%, #F8F9FC 100%)',
+    accentPrimary: '#F43F5E',
+    accentPrimaryEnd: '#FB7185',
+    accentSecondary: '#4F46E5',
+  },
+];
+
+export const ATMOSPHERE_MAP: Record<AtmosphereId, AtmosphereMeta> = {
+  'obsidian-coral': ATMOSPHERES[0],
+  'midnight-cobalt': ATMOSPHERES[1],
+  'graphite-lime': ATMOSPHERES[2],
+  'alabaster-studio': ATMOSPHERES[3],
+};
+
+export function isValidAtmosphereId(value: unknown): value is AtmosphereId {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(ATMOSPHERE_MAP, value)
+  );
+}
+
+export function getAtmosphereBaseTheme(atmosphere: AtmosphereId): ThemeMode {
+  return ATMOSPHERE_MAP[atmosphere].baseTheme;
+}
+
+export function getThemeMetaColor(target: ThemeMode | AtmosphereId): string {
+  if (target === 'dark') return ATMOSPHERE_MAP['obsidian-coral'].canvasColor;
+  if (target === 'light') return ATMOSPHERE_MAP['alabaster-studio'].canvasColor;
+  return ATMOSPHERE_MAP[target].canvasColor;
 }
 
 export function formatDynamicTitle(

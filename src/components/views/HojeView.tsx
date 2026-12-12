@@ -26,6 +26,7 @@ import {
 import {
   BentoCard,
   bentoContainerVariants,
+  bentoItemVariants,
   TactileButton,
 } from '../MotionPrimitives';
 import { BrandLogo } from '../BrandLogo';
@@ -35,24 +36,28 @@ const LAUNCH_MODES: {
   id: FocusLaunchMode;
   label: string;
   sublabel: string;
+  badge: string;
   icon: typeof Play;
 }[] = [
   {
     id: 'stopwatch',
     label: 'Cronômetro Livre',
     sublabel: 'Contagem progressiva sem teto',
+    badge: 'LIVRE',
     icon: Play,
   },
   {
     id: 'timer30',
     label: 'Timer 30 min',
     sublabel: 'Ciclo ágil de revisão ativa',
+    badge: '30:00',
     icon: Timer,
   },
   {
     id: 'block50',
     label: 'Bloco 50 min',
     sublabel: 'Imersão contínua de Deep Work',
+    badge: '50:00',
     icon: Clock,
   },
 ];
@@ -134,14 +139,14 @@ export function HojeView() {
       animate="visible"
       className="space-y-6"
     >
-      {/* Persistent Contextual Header + Desktop ORB Mascot Slot */}
+      {/* Contextual Header + Desktop ORB Mascot Slot */}
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[var(--text-secondary)]">
             {formattedToday}
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)] mt-1 text-balance">
-            {greeting}, hora de calibrar o foco
+          <h1 className="font-display text-2xl sm:text-[32px] font-bold text-[var(--text-primary)] mt-1 leading-tight text-balance">
+            {`${greeting}, hora de calibrar o foco`}
           </h1>
         </div>
 
@@ -153,15 +158,18 @@ export function HojeView() {
       {/* 12-Column Bento Grid */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-5">
         {/* Card 1: Anel de Foco Diário */}
-        <BentoCard className="md:col-span-7 flex flex-col justify-between">
+        <BentoCard
+          variant={isGoalReached ? 'glow' : 'default'}
+          className="md:col-span-7 flex flex-col justify-between relative overflow-hidden"
+        >
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
                 Anel de Foco Diário
               </h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                 Meta configurada ·{' '}
-                <span className="font-mono-tabular">
+                <span className="font-display-tabular font-semibold text-[var(--text-primary)]">
                   {formatMinutesToClock(settings.dailyGoalMinutes)}
                 </span>{' '}
                 por dia
@@ -182,21 +190,32 @@ export function HojeView() {
               >
                 {momentum.label}
               </span>
-              <div className="flex items-center justify-end gap-1 text-xs text-[var(--text-secondary)] mt-0.5">
+              <div className="flex items-center justify-end gap-1.5 text-xs text-[var(--text-secondary)] mt-1">
                 <Flame className="w-3.5 h-3.5 text-[var(--accent-coral)]" />
-                <span className="tabular-nums">{streakDays}d sequência</span>
+                <span className="font-display-tabular font-medium">
+                  {streakDays}d sequência
+                </span>
               </div>
             </div>
           </div>
 
           <div className="my-5 flex flex-col sm:flex-row items-center gap-6">
-            {/* SVG Circular Ring */}
-            <div className="relative w-[164px] h-[164px] shrink-0 flex items-center justify-center">
+            {/* Luminous SVG Circular Ring */}
+            <div className="relative w-[172px] h-[172px] shrink-0 flex items-center justify-center">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-3 rounded-full opacity-55"
+                style={{
+                  background: isGoalReached
+                    ? 'radial-gradient(circle, var(--accent-lime-soft) 0%, transparent 72%)'
+                    : 'radial-gradient(circle, var(--accent-glow) 0%, transparent 72%)',
+                }}
+              />
               <svg
-                width="164"
-                height="164"
+                width="172"
+                height="172"
                 viewBox="0 0 164 164"
-                className="-rotate-90"
+                className="-rotate-90 relative z-10 overflow-visible"
                 aria-label={`Progresso diário: ${progress.percentage}% da meta`}
               >
                 <defs>
@@ -207,8 +226,18 @@ export function HojeView() {
                     x2="100%"
                     y2="100%"
                   >
-                    <stop offset="0%" stopColor="var(--accent-coral)" />
-                    <stop offset="100%" stopColor="var(--accent-coral-end)" />
+                    <stop offset="0%" stopColor="var(--accent-primary)" />
+                    <stop offset="100%" stopColor="var(--accent-primary-end)" />
+                  </linearGradient>
+                  <linearGradient
+                    id="kronosLimeGrad"
+                    x1="0%"
+                    y1="0%"
+                    x2="100%"
+                    y2="100%"
+                  >
+                    <stop offset="0%" stopColor="var(--accent-lime)" />
+                    <stop offset="100%" stopColor="#34D399" />
                   </linearGradient>
                 </defs>
                 <circle
@@ -226,7 +255,7 @@ export function HojeView() {
                   fill="none"
                   stroke={
                     progress.isGoalReached
-                      ? 'var(--accent-lime)'
+                      ? 'url(#kronosLimeGrad)'
                       : 'url(#kronosCoralGrad)'
                   }
                   strokeWidth="12"
@@ -235,14 +264,19 @@ export function HojeView() {
                   initial={{ strokeDashoffset: ringCircumference }}
                   animate={{ strokeDashoffset: ringOffset }}
                   transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+                  style={{
+                    filter: progress.isGoalReached
+                      ? 'drop-shadow(0 0 8px var(--accent-lime-soft))'
+                      : 'drop-shadow(0 0 10px var(--accent-glow))',
+                  }}
                 />
               </svg>
 
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                <span className="font-mono-tabular text-2xl font-bold text-[var(--text-primary)] tracking-tight">
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center z-20">
+                <span className="font-display-tabular text-[30px] font-bold text-[var(--text-primary)] leading-none">
                   {formatMinutesToClock(todayStudiedMinutes)}
                 </span>
-                <span className="font-mono-tabular text-xs text-[var(--text-secondary)] mt-0.5">
+                <span className="font-display-tabular text-xs text-[var(--text-secondary)] mt-1.5">
                   / {formatMinutesToClock(settings.dailyGoalMinutes)}
                 </span>
               </div>
@@ -254,7 +288,7 @@ export function HojeView() {
                 <span className="text-xs text-[var(--text-secondary)]">
                   Conclusão hoje
                 </span>
-                <span className="font-mono-tabular text-lg font-bold text-[var(--text-primary)]">
+                <span className="font-display-tabular text-xl font-bold text-[var(--text-primary)]">
                   {progress.percentage}%
                 </span>
               </div>
@@ -262,7 +296,7 @@ export function HojeView() {
                 <span className="text-xs text-[var(--text-secondary)]">
                   Restante para meta
                 </span>
-                <span className="font-mono-tabular text-sm font-semibold text-[var(--text-primary)]">
+                <span className="font-display-tabular text-sm font-semibold text-[var(--text-primary)]">
                   {progress.remainingMinutes === 0
                     ? 'Concluída'
                     : formatHoursCompact(progress.remainingMinutes)}
@@ -286,7 +320,7 @@ export function HojeView() {
                         stiffness: 420,
                         damping: 24,
                       }}
-                      className="inline-flex items-center gap-2.5 pr-3 pl-1.5 py-1 rounded-xl border border-[var(--accent-lime-text)] bg-[var(--accent-lime-soft)]"
+                      className="inline-flex items-center gap-2.5 pr-3.5 pl-1.5 py-1 rounded-2xl border border-[var(--accent-lime-text)] bg-[var(--accent-lime-soft)]"
                     >
                       <BrandLogo variant="lime" size="sm" />
                       <span className="text-xs font-semibold text-[var(--accent-lime-text)] whitespace-nowrap">
@@ -309,7 +343,7 @@ export function HojeView() {
                 <button
                   type="button"
                   onClick={toggleGoalSimulation}
-                  className="min-h-[44px] px-3 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--text-secondary)] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]"
+                  className="bento-subcard min-h-[44px] px-3.5 rounded-[14px] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-specular)] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                 >
                   {isGoalSimulationActive
                     ? 'Restaurar ritmo'
@@ -320,39 +354,42 @@ export function HojeView() {
           </div>
         </BentoCard>
 
-        {/* Card 2: Resumo Dia D Ativo (Clicks directly to Dia D tab) */}
+        {/* Card 2: Resumo Dia D Ativo */}
         <motion.button
           type="button"
-          variants={{
-            hidden: { opacity: 0, y: 12 },
-            visible: {
-              opacity: 1,
-              y: 0,
-              transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
-            },
-          }}
-          whileHover={{ y: -2 }}
-          whileTap={{ scale: 0.975 }}
+          variants={bentoItemVariants}
+          whileHover={{ y: -3 }}
+          whileTap={{ scale: 0.98 }}
           onClick={() => setActiveTab('dia-d')}
-          className="md:col-span-5 kronos-card p-5 sm:p-6 text-left flex flex-col justify-between cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]"
+          className="md:col-span-5 bento-card bento-card-interactive relative overflow-hidden rounded-[28px] p-5 sm:p-6 text-left flex flex-col justify-between cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
         >
-          <div className="flex items-start justify-between gap-3 w-full">
+          {/* Ambient radial glow */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 rounded-full opacity-75"
+            style={{
+              background:
+                'radial-gradient(circle, var(--accent-glow) 0%, transparent 70%)',
+            }}
+          />
+
+          <div className="relative z-10 flex items-start justify-between gap-3 w-full">
             <div>
               <span className="text-xs font-medium text-[var(--text-secondary)]">
                 Dia D Ativo · {formatBrazilianShortDate(activeExam.targetDate)}
               </span>
-              <h2 className="text-base font-semibold text-[var(--text-primary)] mt-1 line-clamp-2">
+              <h2 className="font-display text-lg font-semibold text-[var(--text-primary)] mt-1 line-clamp-2">
                 {activeExam.title}
               </h2>
             </div>
 
-            <span className="w-10 h-10 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-center shrink-0 text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors">
+            <span className="bento-subcard w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0 text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] group-hover:border-[var(--accent-primary)] transition-colors">
               <ArrowUpRight className="w-4 h-4" />
             </span>
           </div>
 
-          <div className="my-5 flex items-baseline gap-3">
-            <span className="font-mono-tabular text-4xl sm:text-5xl font-bold tracking-tight text-[var(--accent-coral)]">
+          <div className="relative z-10 my-5 flex items-baseline gap-3">
+            <span className="font-display-tabular text-5xl sm:text-[54px] font-bold leading-none text-accent-gradient">
               {countdownTag}
             </span>
             <span className="text-xs text-[var(--text-secondary)] tabular-nums">
@@ -360,15 +397,18 @@ export function HojeView() {
             </span>
           </div>
 
-          <div className="pt-3.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 w-full">
+          <div className="relative z-10 pt-3.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 w-full">
             <div className="min-w-0">
               <div className="text-xs text-[var(--text-secondary)]">
                 Matéria prioritária hoje
               </div>
-              <div className="flex items-center gap-2 mt-0.5">
+              <div className="flex items-center gap-2 mt-1">
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: topPrioritySubject.color }}
+                  style={{
+                    backgroundColor: topPrioritySubject.color,
+                    boxShadow: `0 0 8px ${topPrioritySubject.color}88`,
+                  }}
                   aria-hidden="true"
                 />
                 <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
@@ -379,7 +419,7 @@ export function HojeView() {
                 </span>
               </div>
             </div>
-            <span className="text-xs font-semibold text-[var(--accent-blue)] whitespace-nowrap shrink-0">
+            <span className="text-xs font-semibold text-[var(--accent-primary)] whitespace-nowrap shrink-0">
               Ver painel
             </span>
           </div>
@@ -389,12 +429,12 @@ export function HojeView() {
         <BentoCard className="md:col-span-8 flex flex-col justify-between">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
                 Launcher de Sessão em 1 Toque
               </h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                 Escolha a disciplina e o ritmo do bloco · timer padrão{' '}
-                <span className="font-mono-tabular">
+                <span className="font-display-tabular font-semibold text-[var(--text-primary)]">
                   {settings.defaultTimerMinutes}m
                 </span>
               </p>
@@ -402,7 +442,7 @@ export function HojeView() {
             <button
               type="button"
               onClick={() => setActiveTab('materias')}
-              className="min-h-[44px] px-2 text-xs font-semibold text-[var(--accent-blue)] hover:underline text-left sm:text-right cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] px-2 text-xs font-semibold text-[var(--accent-primary)] hover:underline text-left sm:text-right cursor-pointer whitespace-nowrap"
             >
               Gerenciar matérias
             </button>
@@ -424,15 +464,25 @@ export function HojeView() {
                   aria-checked={isSelected}
                   whileTap={{ scale: 0.97 }}
                   onClick={() => setSelectedSubjectId(subject.id)}
-                  className={`min-h-[44px] px-3.5 py-2 rounded-[14px] border text-sm font-medium flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)] ${
+                  className={`min-h-[44px] px-3.5 py-2 rounded-[16px] border text-sm font-medium flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
                     isSelected
-                      ? 'bg-[var(--bg-elevated)] border-[var(--text-primary)] text-[var(--text-primary)]'
-                      : 'bg-transparent border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      ? 'bento-subcard border-[var(--accent-primary)] text-[var(--text-primary)]'
+                      : 'bg-transparent border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-specular)]'
                   }`}
+                  style={
+                    isSelected
+                      ? { boxShadow: '0 0 0 1px var(--accent-primary-soft)' }
+                      : undefined
+                  }
                 >
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: subject.color }}
+                    style={{
+                      backgroundColor: subject.color,
+                      boxShadow: isSelected
+                        ? `0 0 8px ${subject.color}`
+                        : undefined,
+                    }}
                     aria-hidden="true"
                   />
                   <span>{subject.name}</span>
@@ -444,7 +494,7 @@ export function HojeView() {
             })}
           </div>
 
-          {/* 3 Tactile Quick Launch Buttons */}
+          {/* 3 Tactile Subcard Launch Buttons */}
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
             {LAUNCH_MODES.map((mode) => {
               const Icon = mode.icon;
@@ -457,34 +507,38 @@ export function HojeView() {
                   key={mode.id}
                   onClick={() => launchFocusPreview(mode.id)}
                   aria-pressed={isModeActive}
-                  className={`p-4 rounded-[14px] border text-left flex flex-col justify-between gap-2.5 transition-colors ${
+                  className={`bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 transition-all ${
                     isModeActive
-                      ? 'border-[var(--accent-coral)] bg-[var(--accent-coral-soft)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--text-secondary)]'
+                      ? 'bento-card-glow border-[var(--accent-primary)]'
+                      : 'hover:border-[var(--border-specular)]'
                   }`}
                 >
                   <div className="flex items-center justify-between w-full">
-                    <Icon
-                      className="w-4 h-4 shrink-0"
+                    <span
+                      className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors"
                       style={{
+                        background: isModeActive
+                          ? 'var(--accent-gradient)'
+                          : 'var(--accent-primary-soft)',
                         color: isModeActive
-                          ? 'var(--accent-coral)'
-                          : 'var(--text-primary)',
+                          ? 'var(--accent-primary-contrast)'
+                          : 'var(--accent-primary)',
+                        boxShadow: isModeActive
+                          ? '0 6px 16px -4px var(--accent-glow)'
+                          : 'none',
                       }}
-                    />
-                    <span className="font-mono-tabular text-[11px] font-medium text-[var(--text-secondary)]">
-                      {mode.id === 'stopwatch'
-                        ? 'LIVRE'
-                        : mode.id === 'timer30'
-                          ? '30:00'
-                          : '50:00'}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                    </span>
+                    <span className="font-display-tabular text-xs font-semibold text-[var(--text-secondary)]">
+                      {mode.badge}
                     </span>
                   </div>
                   <div>
-                    <div className="text-sm font-semibold text-[var(--text-primary)]">
+                    <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
                       {mode.label}
                     </div>
-                    <div className="text-xs text-[var(--text-secondary)] mt-0.5">
+                    <div className="text-xs text-[var(--text-secondary)] mt-0.5 leading-snug">
                       {mode.sublabel}
                     </div>
                   </div>
@@ -501,12 +555,15 @@ export function HojeView() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="mt-4 px-4 py-3 rounded-[14px] border border-[var(--accent-coral)] bg-[var(--accent-coral-soft)] flex items-center justify-between gap-3"
+                className="mt-4 px-4 py-3 rounded-[20px] bento-subcard bento-card-glow flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span
                     className="w-3 h-3 rounded-full shrink-0"
-                    style={{ backgroundColor: selectedSubject.color }}
+                    style={{
+                      backgroundColor: selectedSubject.color,
+                      boxShadow: `0 0 10px ${selectedSubject.color}`,
+                    }}
                     aria-hidden="true"
                   />
                   <div className="min-w-0">
@@ -521,7 +578,7 @@ export function HojeView() {
                 <TactileButton
                   onClick={clearFocusPreview}
                   aria-label="Limpar pré-visualização de foco"
-                  className="min-w-[44px] min-h-[44px] rounded-[12px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
+                  className="min-w-[44px] min-h-[44px] rounded-[14px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </TactileButton>
@@ -534,20 +591,20 @@ export function HojeView() {
         <BentoCard className="md:col-span-4 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
                 Pulso Semanal
               </h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                 Total acumulado ·{' '}
-                <span className="font-mono-tabular">
+                <span className="font-display-tabular font-semibold text-[var(--text-primary)]">
                   {formatHoursCompact(weeklyTotalMinutes)}
                 </span>
               </p>
             </div>
           </div>
 
-          {/* 7-day interactive bar strip */}
-          <div className="my-5 grid grid-cols-7 gap-2 items-end h-[128px]">
+          {/* 7-day luminous gradient pill bar strip */}
+          <div className="my-5 grid grid-cols-7 gap-2 items-end h-[136px]">
             {weeklyPulse.map((day, idx) => {
               const ratio = Math.min(
                 1,
@@ -557,6 +614,22 @@ export function HojeView() {
               const isSelected =
                 hoveredDayIndex === idx ||
                 (hoveredDayIndex === null && Boolean(day.isToday));
+
+              const barFill =
+                day.minutesStudied === 0
+                  ? 'var(--border-subtle)'
+                  : metGoal
+                    ? 'linear-gradient(180deg, var(--accent-lime) 0%, #34D399 100%)'
+                    : day.isToday
+                      ? 'linear-gradient(180deg, var(--accent-primary-end) 0%, var(--accent-primary) 100%)'
+                      : 'linear-gradient(180deg, var(--accent-violet) 0%, var(--accent-blue) 100%)';
+
+              const barShadow =
+                day.minutesStudied > 0 && (day.isToday || isSelected)
+                  ? metGoal
+                    ? '0 0 14px var(--accent-lime-soft)'
+                    : '0 0 14px var(--accent-glow)'
+                  : 'none';
 
               return (
                 <button
@@ -573,7 +646,13 @@ export function HojeView() {
                   )}`}
                   className="flex flex-col items-center justify-end h-full gap-2 cursor-pointer group focus-visible:outline-none"
                 >
-                  <div className="w-full max-w-[24px] flex-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-0.5 flex items-end overflow-hidden">
+                  <div
+                    className={`w-full max-w-[26px] flex-1 rounded-full bg-[var(--bg-elevated)] border p-1 flex items-end overflow-hidden transition-colors ${
+                      isSelected
+                        ? 'border-[var(--border-specular)]'
+                        : 'border-[var(--border-subtle)]'
+                    }`}
+                  >
                     <motion.div
                       initial={{ height: 0 }}
                       animate={{
@@ -589,19 +668,13 @@ export function HojeView() {
                       }}
                       className="w-full rounded-full"
                       style={{
-                        backgroundColor:
-                          day.minutesStudied === 0
-                            ? 'var(--border-subtle)'
-                            : metGoal
-                              ? 'var(--accent-lime)'
-                              : day.isToday
-                                ? 'var(--accent-coral)'
-                                : 'var(--accent-blue)',
+                        background: barFill,
+                        boxShadow: barShadow,
                       }}
                     />
                   </div>
                   <span
-                    className={`text-[11px] font-medium tabular-nums ${
+                    className={`text-[11px] font-medium tabular-nums transition-colors ${
                       isSelected
                         ? 'text-[var(--text-primary)] font-semibold'
                         : 'text-[var(--text-secondary)]'
@@ -619,7 +692,7 @@ export function HojeView() {
               {inspectedDay.dayFull}
               {inspectedDay.isToday ? ' (Hoje)' : ''}
             </span>
-            <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+            <span className="font-display-tabular font-semibold text-[var(--text-primary)]">
               {inspectedDay.minutesStudied > 0
                 ? `${formatMinutesToClock(inspectedDay.minutesStudied)} / ${formatMinutesToClock(inspectedDay.goalMinutes)}`
                 : 'Previsto'}
