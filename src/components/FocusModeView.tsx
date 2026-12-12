@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
   CheckCircle2,
+  Cloud,
   Maximize2,
   Minimize2,
   Moon,
@@ -59,6 +60,8 @@ export function FocusModeView() {
     discardActiveTimer,
     completeActiveTimer,
     setTransientOrbState,
+    isRemoteHandoffActive,
+    remoteHandoffDeviceLabel,
   } = useApp();
 
   const resolvedSubject = activeTimerSubject ?? {
@@ -350,7 +353,8 @@ export function FocusModeView() {
             <div className="font-display-tabular text-sm font-bold text-[var(--text-primary)] leading-none">
               {displayClock}
             </div>
-            <div className="text-[10px] text-[var(--text-secondary)] truncate max-w-[110px] mt-0.5">
+            <div className="text-[10px] text-[var(--text-secondary)] truncate max-w-[140px] mt-0.5">
+              {isRemoteHandoffActive ? 'Handoff Ativo · ' : ''}
               {decomposed.isOvertime ? 'Overtime · ' : ''}
               {resolvedSubject.name}
             </div>
@@ -420,24 +424,36 @@ export function FocusModeView() {
       >
         {/* Top Bar: Subject + Mode + OLED + Minimize */}
         <header className="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="bento-subcard px-3.5 py-2 rounded-full inline-flex items-center gap-2.5 min-w-0">
-            <span
-              className="w-2.5 h-2.5 rounded-full shrink-0"
-              style={{
-                backgroundColor: resolvedSubject.color,
-                boxShadow: `0 0 10px ${resolvedSubject.color}`,
-              }}
-              aria-hidden="true"
-            />
-            <span className="font-display text-sm font-semibold text-[var(--text-primary)] truncate max-w-[170px] sm:max-w-xs">
-              {resolvedSubject.name}
-            </span>
-            <span className="text-xs text-[var(--text-secondary)] shrink-0">
-              ·{' '}
-              {activeTimer.mode === 'stopwatch'
-                ? 'Cronômetro Livre'
-                : `Bloco ${Math.round(activeTimer.targetSeconds / 60)}m`}
-            </span>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="bento-subcard px-3.5 py-2 rounded-full inline-flex items-center gap-2.5 min-w-0">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{
+                  backgroundColor: resolvedSubject.color,
+                  boxShadow: `0 0 10px ${resolvedSubject.color}`,
+                }}
+                aria-hidden="true"
+              />
+              <span className="font-display text-sm font-semibold text-[var(--text-primary)] truncate max-w-[170px] sm:max-w-xs">
+                {resolvedSubject.name}
+              </span>
+              <span className="text-xs text-[var(--text-secondary)] shrink-0">
+                ·{' '}
+                {activeTimer.mode === 'stopwatch'
+                  ? 'Cronômetro Livre'
+                  : `Bloco ${Math.round(activeTimer.targetSeconds / 60)}m`}
+              </span>
+            </div>
+
+            {isRemoteHandoffActive && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border border-[var(--accent-lime-text)]/45 bg-[var(--accent-lime-soft)] text-[var(--accent-lime-text)] shrink-0">
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Sincronizado ao vivo ·{' '}
+                  {remoteHandoffDeviceLabel || 'Outro dispositivo'}
+                </span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

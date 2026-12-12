@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "UserProfileAndPreferences": {
+      "title": "UserProfileAndPreferences",
+      "description": "User preferences, atmosphere selection, and seed-suppression lock synced to Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "preferences": {
+          "type": "object"
+        },
+        "disableSeed": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "schemaVersion": {
+          "type": "integer"
+        }
+      },
+      "required": ["ownerId", "preferences", "disableSeed", "updatedAt", "schemaVersion"]
+    },
+    "UserCatalog": {
+      "title": "UserCatalog",
+      "description": "User subjects and Dia D exam projects synced atomically for the account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "subjects": {
+          "type": "array"
+        },
+        "ddayProjects": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "schemaVersion": {
+          "type": "integer"
+        }
+      },
+      "required": ["ownerId", "subjects", "ddayProjects", "updatedAt", "schemaVersion"]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Immutable completed focus session document stored per session ID under users/{userId}/sessions/{sessionId}.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["stopwatch", "countdown"]
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "endedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "hourOfDay": {
+          "type": "integer"
+        },
+        "dayOfWeek": {
+          "type": "integer"
+        },
+        "plannedSeconds": {
+          "type": "integer"
+        },
+        "baseSeconds": {
+          "type": "integer"
+        },
+        "overtimeSeconds": {
+          "type": "integer"
+        },
+        "totalSeconds": {
+          "type": "integer"
+        },
+        "pauseCount": {
+          "type": "integer"
+        },
+        "quickLookups": {
+          "type": "integer"
+        },
+        "shieldBreaks": {
+          "type": "integer"
+        },
+        "subjectiveFocus": {
+          "type": "integer"
+        },
+        "realQuality": {
+          "type": "number"
+        },
+        "effectiveSeconds": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "schemaVersion": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "subjectId",
+        "mode",
+        "startedAt",
+        "endedAt",
+        "hourOfDay",
+        "dayOfWeek",
+        "plannedSeconds",
+        "baseSeconds",
+        "overtimeSeconds",
+        "totalSeconds",
+        "pauseCount",
+        "quickLookups",
+        "shieldBreaks",
+        "subjectiveFocus",
+        "realQuality",
+        "effectiveSeconds",
+        "updatedAt",
+        "schemaVersion"
+      ]
+    },
+    "ActiveSessionState": {
+      "title": "ActiveSessionState",
+      "description": "Live active timer state for multi-device Live Timer Handoff.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "activeTimer": {
+          "type": "object"
+        },
+        "originDeviceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "originDeviceLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "schemaVersion": {
+          "type": "integer"
+        }
+      },
+      "required": ["ownerId", "activeTimer", "originDeviceId", "originDeviceLabel", "updatedAt", "schemaVersion"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/data/profile_and_prefs": {
+      "schema": { "$ref": "#/entities/UserProfileAndPreferences" },
+      "description": "Reactive user preferences and seed suppression lock"
+    },
+    "/users/{userId}/data/catalog": {
+      "schema": { "$ref": "#/entities/UserCatalog" },
+      "description": "User subjects and Dia D exam projects"
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "Individual study sessions per user"
+    },
+    "/users/{userId}/state/activeSession": {
+      "schema": { "$ref": "#/entities/ActiveSessionState" },
+      "description": "Live active timer state for multi-device handoff"
+    }
+  }
+}

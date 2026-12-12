@@ -1,16 +1,20 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { CalendarClock, Database, Palette, Sliders, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { useApp } from '../context/AppContext';
+import {
+  CalendarClock,
+  Cloud,
+  Database,
+  Palette,
+  Sliders,
+  X,
+} from 'lucide-react';
+import { useEffect } from 'react';
+import { useApp, type SettingsSectionId } from '../context/AppContext';
 import { TactileButton } from './MotionPrimitives';
+import { AccountSyncSettingsSection } from './settings/AccountSyncSettingsSection';
 import { AtmosphereSettingsSection } from './settings/AtmosphereSettingsSection';
 import { DataDangerZoneSection } from './settings/DataDangerZoneSection';
 import { DDaySettingsSection } from './settings/DDaySettingsSection';
 import { FocusSettingsSection } from './settings/FocusSettingsSection';
-
-// Nota Arquitetural (Etapa 8): reservar slot `'account'` ("Conta & Nuvem")
-// nesta lista de seções quando Firebase Auth & Firestore Sync forem conectados.
-type SettingsSectionId = 'focus' | 'dday' | 'appearance' | 'data';
 
 const SECTIONS: {
   id: SettingsSectionId;
@@ -18,6 +22,12 @@ const SECTIONS: {
   shortLabel: string;
   icon: typeof Sliders;
 }[] = [
+  {
+    id: 'account',
+    label: 'Conta & Nuvem',
+    shortLabel: 'Conta & Nuvem',
+    icon: Cloud,
+  },
   {
     id: 'focus',
     label: 'Motor de Foco & Timer',
@@ -45,9 +55,12 @@ const SECTIONS: {
 ];
 
 export function SettingsModal() {
-  const { isSettingsOpen, setIsSettingsOpen } = useApp();
-  const [activeSection, setActiveSection] =
-    useState<SettingsSectionId>('focus');
+  const {
+    isSettingsOpen,
+    setIsSettingsOpen,
+    settingsSection,
+    setSettingsSection,
+  } = useApp();
 
   useEffect(() => {
     if (!isSettingsOpen) return;
@@ -79,7 +92,7 @@ export function SettingsModal() {
             aria-hidden="true"
           />
 
-          {/* 4-Section Settings Hub Surface */}
+          {/* 5-Section Settings Hub Surface */}
           <motion.div
             initial={{ opacity: 0, y: 24, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -97,7 +110,7 @@ export function SettingsModal() {
                   Configurações do Cockpit
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Preferências reativas, motor temporal e governança de dados locais
+                  Conta Google, preferências reativas, motor temporal e governança de dados
                 </p>
               </div>
               <TactileButton
@@ -117,14 +130,14 @@ export function SettingsModal() {
             >
               {SECTIONS.map((sec) => {
                 const Icon = sec.icon;
-                const active = activeSection === sec.id;
+                const active = settingsSection === sec.id;
                 return (
                   <button
                     key={sec.id}
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setActiveSection(sec.id)}
+                    onClick={() => setSettingsSection(sec.id)}
                     className={`min-h-[40px] px-3 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       active
                         ? 'bento-subcard border-[var(--accent-primary)] text-[var(--text-primary)]'
@@ -151,12 +164,12 @@ export function SettingsModal() {
               >
                 {SECTIONS.map((sec) => {
                   const Icon = sec.icon;
-                  const active = activeSection === sec.id;
+                  const active = settingsSection === sec.id;
                   return (
                     <button
                       key={sec.id}
                       type="button"
-                      onClick={() => setActiveSection(sec.id)}
+                      onClick={() => setSettingsSection(sec.id)}
                       aria-current={active ? 'step' : undefined}
                       className={`w-full min-h-[46px] px-3.5 rounded-[14px] flex items-center gap-2.5 text-left text-xs font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
                         active
@@ -181,10 +194,13 @@ export function SettingsModal() {
 
               {/* Right Content Area */}
               <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
-                {activeSection === 'focus' && <FocusSettingsSection />}
-                {activeSection === 'dday' && <DDaySettingsSection />}
-                {activeSection === 'appearance' && <AtmosphereSettingsSection />}
-                {activeSection === 'data' && <DataDangerZoneSection />}
+                {settingsSection === 'account' && <AccountSyncSettingsSection />}
+                {settingsSection === 'focus' && <FocusSettingsSection />}
+                {settingsSection === 'dday' && <DDaySettingsSection />}
+                {settingsSection === 'appearance' && (
+                  <AtmosphereSettingsSection />
+                )}
+                {settingsSection === 'data' && <DataDangerZoneSection />}
               </div>
             </div>
 

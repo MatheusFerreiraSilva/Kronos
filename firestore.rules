@@ -1,0 +1,220 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isOwner(userId) && request.auth.token.email_verified == true;
+    }
+
+    function isValidIsoTimestamp(val) {
+      return val is string && val.size() >= 18 && val.size() <= 40;
+    }
+
+    function isValidPreferencesMap(prefs) {
+      return prefs is map
+        && prefs.keys().hasAll([
+          'atmosphere',
+          'dailyGoalMinutes',
+          'defaultFocusMinutes',
+          'autoOvertimeEnabled',
+          'overtimeHeartbeatMinutes',
+          'orbShieldEnabled',
+          'soundEnabled',
+          'defaultSleepHours'
+        ])
+        && prefs.keys().hasOnly([
+          'atmosphere',
+          'dailyGoalMinutes',
+          'defaultFocusMinutes',
+          'autoOvertimeEnabled',
+          'overtimeHeartbeatMinutes',
+          'orbShieldEnabled',
+          'soundEnabled',
+          'defaultSleepHours',
+          'hapticEnabled',
+          'updatedAt',
+          'schemaVersion'
+        ])
+        && prefs.atmosphere is string
+        && prefs.atmosphere in ['obsidian-coral', 'midnight-cobalt', 'graphite-lime', 'alabaster-studio']
+        && prefs.dailyGoalMinutes is number && prefs.dailyGoalMinutes >= 60 && prefs.dailyGoalMinutes <= 720
+        && prefs.defaultFocusMinutes is number && prefs.defaultFocusMinutes >= 5 && prefs.defaultFocusMinutes <= 180
+        && prefs.autoOvertimeEnabled is bool
+        && prefs.overtimeHeartbeatMinutes is number && prefs.overtimeHeartbeatMinutes >= 0 && prefs.overtimeHeartbeatMinutes <= 90
+        && prefs.orbShieldEnabled is bool
+        && prefs.soundEnabled is bool
+        && prefs.defaultSleepHours is number && prefs.defaultSleepHours >= 4 && prefs.defaultSleepHours <= 12
+        && (!('hapticEnabled' in prefs) || prefs.hapticEnabled is bool)
+        && (!('updatedAt' in prefs) || isValidIsoTimestamp(prefs.updatedAt))
+        && (!('schemaVersion' in prefs) || prefs.schemaVersion == 1);
+    }
+
+    function isValidProfileAndPrefs(data, userId) {
+      return data.keys().hasAll(['ownerId', 'preferences', 'disableSeed', 'updatedAt', 'schemaVersion'])
+        && data.keys().hasOnly(['ownerId', 'preferences', 'disableSeed', 'updatedAt', 'schemaVersion'])
+        && data.ownerId == userId
+        && data.disableSeed is bool
+        && isValidIsoTimestamp(data.updatedAt)
+        && data.schemaVersion == 1
+        && isValidPreferencesMap(data.preferences);
+    }
+
+    function isValidCatalog(data, userId) {
+      return data.keys().hasAll(['ownerId', 'subjects', 'ddayProjects', 'updatedAt', 'schemaVersion'])
+        && data.keys().hasOnly(['ownerId', 'subjects', 'ddayProjects', 'updatedAt', 'schemaVersion'])
+        && data.ownerId == userId
+        && data.subjects is list && data.subjects.size() <= 200
+        && (data.subjects.size() == 0 || (data.subjects[0] is map && data.subjects[0].id is string))
+        && data.ddayProjects is list && data.ddayProjects.size() <= 100
+        && (data.ddayProjects.size() == 0 || (data.ddayProjects[0] is map && data.ddayProjects[0].id is string))
+        && isValidIsoTimestamp(data.updatedAt)
+        && data.schemaVersion == 1;
+    }
+
+    function isValidStudySession(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'subjectId', 'mode', 'startedAt', 'endedAt',
+          'hourOfDay', 'dayOfWeek', 'plannedSeconds', 'baseSeconds',
+          'overtimeSeconds', 'totalSeconds', 'pauseCount', 'quickLookups',
+          'shieldBreaks', 'subjectiveFocus', 'realQuality', 'effectiveSeconds',
+          'updatedAt', 'schemaVersion'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'subjectId', 'mode', 'startedAt', 'endedAt',
+          'hourOfDay', 'dayOfWeek', 'plannedSeconds', 'baseSeconds',
+          'overtimeSeconds', 'totalSeconds', 'pauseCount', 'quickLookups',
+          'shieldBreaks', 'subjectiveFocus', 'realQuality', 'effectiveSeconds',
+          'updatedAt', 'schemaVersion'
+        ])
+        && data.ownerId == userId
+        && data.id == sessionId
+        && isValidId(data.id)
+        && data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128
+        && data.mode in ['stopwatch', 'countdown']
+        && isValidIsoTimestamp(data.startedAt)
+        && isValidIsoTimestamp(data.endedAt)
+        && data.hourOfDay is number && data.hourOfDay >= 0 && data.hourOfDay <= 23
+        && data.dayOfWeek is number && data.dayOfWeek >= 0 && data.dayOfWeek <= 6
+        && data.plannedSeconds is number && data.plannedSeconds >= 0 && data.plannedSeconds <= 86400
+        && data.baseSeconds is number && data.baseSeconds >= 0 && data.baseSeconds <= 86400
+        && data.overtimeSeconds is number && data.overtimeSeconds >= 0 && data.overtimeSeconds <= 86400
+        && data.totalSeconds is number && data.totalSeconds >= 1 && data.totalSeconds <= 86400
+        && data.pauseCount is number && data.pauseCount >= 0 && data.pauseCount <= 1000
+        && data.quickLookups is number && data.quickLookups >= 0 && data.quickLookups <= 1000
+        && data.shieldBreaks is number && data.shieldBreaks >= 0 && data.shieldBreaks <= 1000
+        && data.subjectiveFocus in [1, 2, 3]
+        && data.realQuality is number && data.realQuality >= 0 && data.realQuality <= 1
+        && data.effectiveSeconds is number && data.effectiveSeconds >= 0 && data.effectiveSeconds <= 86400
+        && isValidIsoTimestamp(data.updatedAt)
+        && data.schemaVersion == 1;
+    }
+
+    function isValidActiveTimerMap(timer) {
+      return timer is map
+        && timer.keys().hasAll([
+          'id', 'subjectId', 'mode', 'targetSeconds', 'startedAt',
+          'pausedAt', 'accumulatedPausedMs', 'pauseCount', 'quickLookups',
+          'shieldBreaks', 'overtimeAlertAcknowledged', 'overtimeAlertStartedAt'
+        ])
+        && timer.keys().hasOnly([
+          'id', 'subjectId', 'mode', 'targetSeconds', 'startedAt',
+          'pausedAt', 'accumulatedPausedMs', 'pauseCount', 'quickLookups',
+          'shieldBreaks', 'overtimeAlertAcknowledged', 'overtimeAlertStartedAt'
+        ])
+        && isValidId(timer.id)
+        && timer.subjectId is string && timer.subjectId.size() >= 1 && timer.subjectId.size() <= 128
+        && timer.mode in ['stopwatch', 'countdown']
+        && timer.targetSeconds is number && timer.targetSeconds >= 0 && timer.targetSeconds <= 86400
+        && timer.startedAt is number && timer.startedAt > 0
+        && (timer.pausedAt == null || (timer.pausedAt is number && timer.pausedAt > 0))
+        && timer.accumulatedPausedMs is number && timer.accumulatedPausedMs >= 0
+        && timer.pauseCount is number && timer.pauseCount >= 0 && timer.pauseCount <= 1000
+        && timer.quickLookups is number && timer.quickLookups >= 0 && timer.quickLookups <= 1000
+        && timer.shieldBreaks is number && timer.shieldBreaks >= 0 && timer.shieldBreaks <= 1000
+        && timer.overtimeAlertAcknowledged is bool
+        && (timer.overtimeAlertStartedAt == null || (timer.overtimeAlertStartedAt is number && timer.overtimeAlertStartedAt > 0));
+    }
+
+    function isValidActiveSessionDoc(data, userId) {
+      return data.keys().hasAll(['ownerId', 'activeTimer', 'originDeviceId', 'originDeviceLabel', 'updatedAt', 'schemaVersion'])
+        && data.keys().hasOnly(['ownerId', 'activeTimer', 'originDeviceId', 'originDeviceLabel', 'updatedAt', 'schemaVersion'])
+        && data.ownerId == userId
+        && (data.activeTimer == null || isValidActiveTimerMap(data.activeTimer))
+        && data.originDeviceId is string && data.originDeviceId.size() >= 1 && data.originDeviceId.size() <= 128
+        && data.originDeviceLabel is string && data.originDeviceLabel.size() >= 1 && data.originDeviceLabel.size() <= 80
+        && isValidIsoTimestamp(data.updatedAt)
+        && data.schemaVersion == 1;
+    }
+
+    match /users/{userId}/data/profile_and_prefs {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId) && isVerifiedOwner(userId)
+        && isValidProfileAndPrefs(incoming(), userId);
+      allow update: if isValidId(userId) && isVerifiedOwner(userId)
+        && isValidProfileAndPrefs(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['preferences', 'disableSeed', 'updatedAt', 'schemaVersion']);
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+    }
+
+    match /users/{userId}/data/catalog {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId) && isVerifiedOwner(userId)
+        && isValidCatalog(incoming(), userId);
+      allow update: if isValidId(userId) && isVerifiedOwner(userId)
+        && isValidCatalog(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subjects', 'ddayProjects', 'updatedAt', 'schemaVersion']);
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+    }
+
+    match /users/{userId}/sessions/{sessionId} {
+      allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(userId) && isValidId(sessionId) && isVerifiedOwner(userId)
+        && isValidStudySession(incoming(), userId, sessionId);
+      allow update: if isValidId(userId) && isValidId(sessionId) && isVerifiedOwner(userId)
+        && isValidStudySession(incoming(), userId, sessionId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id;
+      allow delete: if isValidId(userId) && isValidId(sessionId) && isVerifiedOwner(userId);
+    }
+
+    match /users/{userId}/state/activeSession {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId) && isVerifiedOwner(userId)
+        && isValidActiveSessionDoc(incoming(), userId);
+      allow update: if isValidId(userId) && isVerifiedOwner(userId)
+        && isValidActiveSessionDoc(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'activeTimer', 'originDeviceId', 'originDeviceLabel', 'updatedAt', 'schemaVersion'
+        ]);
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+    }
+  }
+}

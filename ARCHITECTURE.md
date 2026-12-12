@@ -1,6 +1,6 @@
 # KRONOS — Architectural Constitution
 
-> **Versão:** Etapa 7.5 — Auditoria Técnica, Blindagem Local & Pre-Flight para Nuvem  
+> **Versão:** Etapa 8 (Final) — Google Auth, Cloud Firestore & Live Timer Handoff  
 > **Escopo:** Constituição técnica obrigatória para as Etapas 4, 5, 6, 7, 7.5 e 8 do KRONOS.
 
 ---
@@ -103,13 +103,17 @@ No modo `countdown`:
 
 ---
 
-## 5. Arquitetura Modular da Central de Configurações (`src/components/settings/`)
+## 5. Arquitetura Modular da Central de Configurações (`src/components/settings/`) e Camada Nuvem
 
-- `SettingsModal.tsx` — Orquestrador modal enxuto (`z-50`), atalho `Escape`, abas responsivas e slot reservado para a futura aba `Conta & Nuvem` da Etapa 8.
+- `SettingsModal.tsx` — Orquestrador modal enxuto (`z-50`), atalho `Escape`, abas responsivas e 5 seções dedicadas (`Conta & Nuvem`, `Foco & Timer`, `Dia D`, `Atmosfera`, `Dados & Reset`).
+- `AccountSyncSettingsSection.tsx` — Status da conta Google, botão **Forçar Sincronização Agora**, diagnóstico de ambiente Firebase e controle de Logout (com preservação ou limpeza de cache local).
 - `FocusSettingsSection.tsx` — Meta diária, bloco padrão, auto-overtime, heartbeat, Escudo ORB e sinalização sonora com teste acústico.
 - `DDaySettingsSection.tsx` — Janela de sono padrão descontada e preservação histórica de provas.
 - `AtmosphereSettingsSection.tsx` — Seleção das 4 Atmosferas curadas, assinatura Split Duotone e instalação PWA.
-- `DataDangerZoneSection.tsx` — Telemetria de storage local, exportação/restauração `.JSON` e Reset em 2 Níveis (`Limpar Dados Exemplo` + confirmação `ZERAR`).
+- `DataDangerZoneSection.tsx` — Telemetria de storage local, exportação/restauração `.JSON` e Reset em 2 Níveis (`Limpar Dados Exemplo` + confirmação `ZERAR`, propagados ao Firestore quando logado).
+- `src/lib/firebase.ts` — Inicialização segura do Firebase Auth (Google) e Firestore com `persistentLocalCache` (`persistentMultipleTabManager`), suporte a `VITE_FIREBASE_*` ou `firebase-applet-config.json` e detecção `isFirebaseConfigured` sem quebra em ambientes locais.
+- `src/services/cloudSyncService.ts` — Protocolo bidirecional *Last-Write-Wins* (`mergeLocalAndCloudData` via `updatedAt`), persistência por sessão (`users/{uid}/sessions/{sessionId}`) e **Live Timer Handoff** anti-loop via `deviceId`.
+- `src/components/LoginScreen.tsx` — Entrada flagship Split Duotone com Google Sign-In e entrada imediata em Modo Local (Offline).
 
 ---
 
@@ -123,4 +127,4 @@ No modo `countdown`:
 - [x] **Etapa 6 (Radar Determinístico):** Motor determinístico `radarInsightsEngine.ts` + `RADAR_ENGINE.md`, mapa circadiano `7 × 24` (EMA $\alpha=0.3$ + Janela de Ouro 3h), limiar de confiança estatística, matriz de consistência 16 semanas estilo GitHub, aproveitamento líquido e diagnóstico de 6 dimensões a partir de `sessions[]`.
 - [x] **Etapa 7 (Sidebar + Reset):** `SHELL_AND_SETTINGS.md`, redesign em 3 zonas do `NavigationShell`, `SettingsModal` em 4 seções, contrato reativo `UserPreferences` (`kronos_preferences_v1`), exportação/importação `.JSON` e reset em 2 níveis com proteção anti-ressurreição (`kronos_disable_seed_v1`).
 - [x] **Etapa 7.5 (Auditoria Técnica & Pre-Flight Nuvem):** `CLOUD_SYNC_READINESS.md`, saneamento de chaves legadas, metadados `updatedAt` + `schemaVersion: 1`, proteção contra arquivamento com timer ativo e timer órfão, blindagem de Empty States sem `NaN`/`undefined`, escala única de `z-index` e modularização de `SettingsModal` em `src/components/settings/`.
-- [ ] **Etapa 8 (Firebase Auth + Firestore Handoff):** Autenticação e sincronização multi-dispositivo substituindo o armazenamento local pelo repositório remoto sem alterar a camada de UI.
+- [x] **Etapa 8 (Firebase Auth + Firestore Handoff):** `CLOUD_AUTH_AND_HANDOFF.md`, `firebase-blueprint.json`, `firestore.rules`, `LoginScreen` Split Duotone, Google Sign-In, Cloud Firestore com cache offline (`persistentLocalCache`), merge *Last-Write-Wins*, Live Timer Handoff anti-loop (`deviceId`) e aba `Conta & Nuvem`.

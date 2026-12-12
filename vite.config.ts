@@ -15,7 +15,9 @@ export default defineConfig(() => {
         manifest: false,
         includeAssets: ['manifest.json', 'brand/*.png'],
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,json,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/__\/auth/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

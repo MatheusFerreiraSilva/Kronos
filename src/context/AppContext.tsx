@@ -4,9 +4,35 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  auth,
+  firebaseProjectId,
+  googleProvider,
+  isFirebaseConfigured,
+  testFirestoreConnection,
+} from '../lib/firebase';
+import {
+  type CloudSyncStatus,
+  deleteSessionsFromCloud,
+  fetchUserCloudSnapshot,
+  mergeLocalAndCloudData,
+  pushActiveTimerHandoff,
+  pushCatalogToCloud,
+  pushProfileAndPrefsToCloud,
+  pushSessionsBatchToCloud,
+  pushSessionToCloud,
+  subscribeToUserCloud,
+} from '../services/cloudSyncService';
 import type {
   ActiveTimerState,
   AtmosphereId,
@@ -42,6 +68,7 @@ import {
   filterOutDemoData,
   KRONOS_SCHEMA_VERSION,
   normalizePreferences,
+  OFFICIAL_STORAGE_KEYS,
   PREFERENCES_STORAGE_KEY,
   preferencesToLegacySettings,
   sanitizeActiveTimer,
@@ -69,6 +96,22 @@ import {
   getThemeMetaColor,
   priorityLevelToSubjectPriority,
 } from '../utils/telemetry';
+
+export const LOCAL_MODE_STORAGE_KEY = 'kronos_local_mode_v1';
+
+export type SettingsSectionId =
+  | 'account'
+  | 'focus'
+  | 'dday'
+  | 'appearance'
+  | 'data';
+
+export interface AuthUserProfile {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  photoURL: string | null;
+}
 
 interface AddSubjectPayload {
   name: string;
@@ -140,6 +183,24 @@ interface AppContextValue {
   updateSettings: (partial: Partial<UserSettings>) => void;
   isSettingsOpen: boolean;
   setIsSettingsOpen: (open: boolean) => void;
+  settingsSection: SettingsSectionId;
+  setSettingsSection: (section: SettingsSectionId) => void;
+  openSettingsAt: (section: SettingsSectionId) => void;
+  isFirebaseConfigured: boolean;
+  firebaseProjectId: string | null;
+  authLoading: boolean;
+  authUser: AuthUserProfile | null;
+  authBusy: boolean;
+  authError: string | null;
+  localModeChosen: boolean;
+  enterLocalMode: () => void;
+  signInWithGoogle: () => Promise<void>;
+  signOutUser: (clearLocalCache?: boolean) => Promise<void>;
+  syncStatus: CloudSyncStatus;
+  lastSyncedAt: string | null;
+  forceSyncNow: () => Promise<boolean>;
+  remoteHandoffDeviceLabel: string | null;
+  isRemoteHandoffActive: boolean;
   sessions: StudySession[];
   activeTimer: ActiveTimerState | null;
   activeTimerSubject: Subject | undefined;
@@ -366,11 +427,57 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [isFocusMinimized, setIsFocusMinimized] = useState<boolean>(false);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSectionId>('account');
   const [transientOrbState, setTransientOrbState] = useState<OrbState | null>(
     null,
   );
   const [celebrationActive, setCelebrationActive] = useState<boolean>(false);
   const [orbPulseNonce, setOrbPulseNonce] = useState<number>(0);
+
+  // Firebase Auth, Cloud Sync & Live Timer Handoff states
+  const [authLoading, setAuthLoading] = useState<boolean>(
+    () => isFirebaseConfigured && Boolean(auth),
+  );
+  const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [localModeChosen, setLocalModeChosen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(LOCAL_MODE_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('offline_local');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [remoteHandoffDeviceLabel, setRemoteHandoffDeviceLabel] = useState<
+    string | null
+  >(null);
+
+  const openSettingsAt = useCallback((section: SettingsSectionId) => {
+    setSettingsSection(section);
+    setIsSettingsOpen(true);
+  }, []);
+
+  // Synchronous ref mirror to prevent stale closures & echo writes during cloud sync
+  const latestStateRef = useRef({
+    preferences,
+    rawSubjects,
+    ddayProjects,
+    sessions,
+    activeTimer,
+    authUser,
+  });
+  latestStateRef.current = {
+    preferences,
+    rawSubjects,
+    ddayProjects,
+    sessions,
+    activeTimer,
+    authUser,
+  };
 
   const atmosphere = preferences.atmosphere;
   const theme = getAtmosphereBaseTheme(atmosphere);
@@ -401,13 +508,358 @@ export function AppProvider({ children }: { children: ReactNode }) {
     safeWriteJson(PREFERENCES_STORAGE_KEY, preferences);
   }, [preferences]);
 
-  const updatePreferences = useCallback((partial: Partial<UserPreferences>) => {
-    setPreferences((prev) => ({
-      ...normalizePreferences({ ...prev, ...partial }),
-      updatedAt: new Date().toISOString(),
-      schemaVersion: KRONOS_SCHEMA_VERSION,
-    }));
+  const markSyncedNow = useCallback(() => {
+    setSyncStatus('synced');
+    setLastSyncedAt(new Date().toISOString());
   }, []);
+
+  const handleCloudMutationError = useCallback(() => {
+    setSyncStatus(
+      typeof navigator !== 'undefined' && !navigator.onLine
+        ? 'offline_queued'
+        : 'error',
+    );
+  }, []);
+
+  const syncProfileToCloudIfSignedIn = useCallback(
+    async (nextPrefs: UserPreferences, disableSeedFlag: boolean) => {
+      const uid = latestStateRef.current.authUser?.uid;
+      if (!uid || !isFirebaseConfigured) return;
+      try {
+        setSyncStatus('syncing');
+        await pushProfileAndPrefsToCloud(uid, nextPrefs, disableSeedFlag);
+        markSyncedNow();
+      } catch {
+        handleCloudMutationError();
+      }
+    },
+    [markSyncedNow, handleCloudMutationError],
+  );
+
+  const syncCatalogToCloudIfSignedIn = useCallback(
+    async (nextSubjects: Subject[], nextProjects: DDayProject[]) => {
+      const uid = latestStateRef.current.authUser?.uid;
+      if (!uid || !isFirebaseConfigured) return;
+      try {
+        setSyncStatus('syncing');
+        await pushCatalogToCloud(uid, nextSubjects, nextProjects);
+        markSyncedNow();
+      } catch {
+        handleCloudMutationError();
+      }
+    },
+    [markSyncedNow, handleCloudMutationError],
+  );
+
+  const syncActiveTimerToCloudIfSignedIn = useCallback(
+    async (nextTimer: ActiveTimerState | null) => {
+      const uid = latestStateRef.current.authUser?.uid;
+      if (!uid || !isFirebaseConfigured) return;
+      try {
+        await pushActiveTimerHandoff(uid, nextTimer);
+        markSyncedNow();
+      } catch {
+        handleCloudMutationError();
+      }
+    },
+    [markSyncedNow, handleCloudMutationError],
+  );
+
+  const runInitialMergeAndPush = useCallback(
+    async (uid: string): Promise<boolean> => {
+      const snap = latestStateRef.current;
+      const cloudSnap = await fetchUserCloudSnapshot(uid);
+      const merge = mergeLocalAndCloudData(
+        {
+          preferences: snap.preferences,
+          subjects: snap.rawSubjects,
+          ddayProjects: snap.ddayProjects,
+          sessions: snap.sessions,
+          disableSeed: isSeedDisabledInStorage(),
+        },
+        cloudSnap,
+      );
+
+      if (merge.mergedDisableSeed) {
+        setSeedDisabledInStorage();
+      }
+
+      const normSubjects = normalizePersistedSubjects(merge.mergedSubjects);
+      const normDDays = normalizePersistedDDays(merge.mergedDDayProjects);
+      const normSessions = normalizePersistedSessions(merge.mergedSessions);
+
+      latestStateRef.current.preferences = merge.mergedPreferences;
+      latestStateRef.current.rawSubjects = normSubjects;
+      latestStateRef.current.ddayProjects = normDDays;
+      latestStateRef.current.sessions = normSessions;
+
+      setPreferences(merge.mergedPreferences);
+      setRawSubjects(normSubjects);
+      setDDayProjects(normDDays);
+      setSessions(normSessions);
+
+      if (merge.shouldPushProfile) {
+        await pushProfileAndPrefsToCloud(
+          uid,
+          merge.mergedPreferences,
+          merge.mergedDisableSeed,
+        );
+      }
+      if (merge.shouldPushCatalog) {
+        await pushCatalogToCloud(uid, normSubjects, normDDays);
+      }
+      if (merge.sessionsToPush.length > 0) {
+        await pushSessionsBatchToCloud(uid, merge.sessionsToPush);
+      }
+      return true;
+    },
+    [],
+  );
+
+  // Verify Firestore reachability once on boot when configured
+  useEffect(() => {
+    if (isFirebaseConfigured) {
+      void testFirestoreConnection();
+    }
+  }, []);
+
+  // Subscribe to Firebase Auth & real-time Firestore streams
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let unsubCloud: (() => void) | null = null;
+
+    const unsubAuth = onAuthStateChanged(auth, (firebaseUser: User | null) => {
+      if (unsubCloud) {
+        unsubCloud();
+        unsubCloud = null;
+      }
+
+      if (!firebaseUser) {
+        latestStateRef.current.authUser = null;
+        setAuthUser(null);
+        setAuthLoading(false);
+        setSyncStatus('offline_local');
+        setLastSyncedAt(null);
+        setRemoteHandoffDeviceLabel(null);
+        return;
+      }
+
+      const profile: AuthUserProfile = {
+        uid: firebaseUser.uid,
+        displayName: firebaseUser.displayName,
+        email: firebaseUser.email,
+        photoURL: firebaseUser.photoURL,
+      };
+      latestStateRef.current.authUser = profile;
+      setAuthUser(profile);
+      setAuthError(null);
+      setAuthLoading(false);
+      setSyncStatus('syncing');
+
+      void (async () => {
+        try {
+          await runInitialMergeAndPush(firebaseUser.uid);
+          if (cancelled) return;
+          markSyncedNow();
+        } catch {
+          if (cancelled) return;
+          handleCloudMutationError();
+        }
+
+        if (cancelled) return;
+        unsubCloud = subscribeToUserCloud(firebaseUser.uid, {
+          onProfileAndPrefs: (remotePrefs, remoteDisableSeed) => {
+            if (remoteDisableSeed) {
+              setSeedDisabledInStorage();
+            }
+            latestStateRef.current.preferences = remotePrefs;
+            setPreferences(remotePrefs);
+          },
+          onCatalog: (remoteSubjects, remoteProjects) => {
+            const normSubjects = normalizePersistedSubjects(remoteSubjects);
+            const normProjects = normalizePersistedDDays(remoteProjects);
+            latestStateRef.current.rawSubjects = normSubjects;
+            latestStateRef.current.ddayProjects = normProjects;
+            setRawSubjects(normSubjects);
+            setDDayProjects(normProjects);
+          },
+          onSessions: (remoteSessions) => {
+            const normSessions = normalizePersistedSessions(remoteSessions);
+            latestStateRef.current.sessions = normSessions;
+            setSessions(normSessions);
+          },
+          onRemoteActiveTimer: (remoteTimer, originLabel) => {
+            if (!remoteTimer) {
+              latestStateRef.current.activeTimer = null;
+              setActiveTimer(null);
+              setIsFocusMinimized(false);
+              setTransientOrbState(null);
+              setRemoteHandoffDeviceLabel(null);
+              return;
+            }
+            const knownSubjectIds = new Set(
+              latestStateRef.current.rawSubjects
+                .filter((s) => !s.isArchived)
+                .map((s) => s.id),
+            );
+            knownSubjectIds.add(remoteTimer.subjectId);
+            const validated = sanitizeActiveTimer(remoteTimer, knownSubjectIds);
+            if (!validated) return;
+            latestStateRef.current.activeTimer = validated;
+            setActiveTimer(validated);
+            setRemoteHandoffDeviceLabel(originLabel || 'Outro dispositivo');
+          },
+          onSyncStatusChange: (nextStatus) => {
+            setSyncStatus(nextStatus);
+            if (nextStatus === 'synced') {
+              setLastSyncedAt(new Date().toISOString());
+            }
+          },
+        });
+      })();
+    });
+
+    return () => {
+      cancelled = true;
+      unsubAuth();
+      if (unsubCloud) unsubCloud();
+    };
+  }, [runInitialMergeAndPush, markSyncedNow, handleCloudMutationError]);
+
+  const enterLocalMode = useCallback(() => {
+    setLocalModeChosen(true);
+    setAuthError(null);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(LOCAL_MODE_STORAGE_KEY, 'true');
+      } catch {
+        // Ignore storage write errors
+      }
+    }
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    if (!isFirebaseConfigured || !auth || !googleProvider) {
+      setAuthError(
+        'Firebase não está configurado neste ambiente. Verifique as variáveis VITE_FIREBASE_*.',
+      );
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-blocked') {
+        setAuthError(
+          'O navegador bloqueou o popup do Google. Libere popups para este site e tente novamente.',
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Login cancelado antes da conclusão.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'Este domínio ainda não está autorizado no Firebase Auth. Adicione-o em Authentication > Settings > Authorized domains.',
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError(
+          'Sem conexão com os servidores Google no momento. Você pode usar o Modo Local offline.',
+        );
+      } else {
+        setAuthError(
+          'Não foi possível autenticar com o Google agora. Tente novamente.',
+        );
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const signOutUser = useCallback(async (clearLocalCache = false) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      if (auth && isFirebaseConfigured) {
+        await signOut(auth);
+      }
+      setLocalModeChosen(false);
+      setRemoteHandoffDeviceLabel(null);
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.removeItem(LOCAL_MODE_STORAGE_KEY);
+          if (clearLocalCache) {
+            for (const key of OFFICIAL_STORAGE_KEYS) {
+              window.localStorage.removeItem(key);
+            }
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      if (clearLocalCache) {
+        const cleanPrefs: UserPreferences = {
+          ...DEFAULT_USER_PREFERENCES,
+          updatedAt: new Date().toISOString(),
+          schemaVersion: KRONOS_SCHEMA_VERSION,
+        };
+        latestStateRef.current.activeTimer = null;
+        latestStateRef.current.sessions = [];
+        latestStateRef.current.ddayProjects = [];
+        latestStateRef.current.rawSubjects = [];
+        latestStateRef.current.preferences = cleanPrefs;
+        setActiveTimer(null);
+        setIsFocusMinimized(false);
+        setSessions([]);
+        setDDayProjects([]);
+        setRawSubjects([]);
+        setSelectedSubjectIdState('');
+        setActiveDDayId('');
+        setPreferences(cleanPrefs);
+      }
+      setIsSettingsOpen(false);
+    } catch {
+      setAuthError('Não foi possível encerrar a sessão agora.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const forceSyncNow = useCallback(async (): Promise<boolean> => {
+    const uid = latestStateRef.current.authUser?.uid;
+    if (!uid || !isFirebaseConfigured) return false;
+    setSyncStatus('syncing');
+    try {
+      await runInitialMergeAndPush(uid);
+      await pushActiveTimerHandoff(uid, latestStateRef.current.activeTimer);
+      markSyncedNow();
+      return true;
+    } catch {
+      handleCloudMutationError();
+      return false;
+    }
+  }, [runInitialMergeAndPush, markSyncedNow, handleCloudMutationError]);
+
+  const updatePreferences = useCallback(
+    (partial: Partial<UserPreferences>) => {
+      const nextPrefs: UserPreferences = {
+        ...normalizePreferences({ ...latestStateRef.current.preferences, ...partial }),
+        updatedAt: new Date().toISOString(),
+        schemaVersion: KRONOS_SCHEMA_VERSION,
+      };
+      latestStateRef.current.preferences = nextPrefs;
+      setPreferences(nextPrefs);
+      void syncProfileToCloudIfSignedIn(nextPrefs, isSeedDisabledInStorage());
+    },
+    [syncProfileToCloudIfSignedIn],
+  );
 
   const setAtmosphere = useCallback(
     (next: AtmosphereId) => {
@@ -525,58 +977,71 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [activeSubjects, selectedSubjectId]);
 
-  const addSubject = useCallback((payload: AddSubjectPayload): Subject => {
-    const id = `sub-${Date.now().toString(36)}-${Math.random()
-      .toString(36)
-      .slice(2, 6)}`;
-    const nowIso = new Date().toISOString();
-    const newSubject: Subject = {
-      id,
-      name: payload.name.trim(),
-      shortCode: deriveShortCode(payload.name),
-      color: payload.color,
-      priority: payload.priority,
-      defaultPriority: priorityLevelToSubjectPriority(payload.priority),
-      weeklyGoalMinutes: payload.weeklyGoalMinutes ?? 240,
-      isArchived: false,
-      weeklyMinutes: 0,
-      targetSharePercent: 15,
-      consistencyPercent: 100,
-      sessionsCount: 0,
-      updatedAt: nowIso,
-      schemaVersion: KRONOS_SCHEMA_VERSION,
-    };
-    setRawSubjects((prev) => [...prev, newSubject]);
-    setSelectedSubjectIdState(id);
-    return newSubject;
-  }, []);
+  const addSubject = useCallback(
+    (payload: AddSubjectPayload): Subject => {
+      const id = `sub-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`;
+      const nowIso = new Date().toISOString();
+      const newSubject: Subject = {
+        id,
+        name: payload.name.trim(),
+        shortCode: deriveShortCode(payload.name),
+        color: payload.color,
+        priority: payload.priority,
+        defaultPriority: priorityLevelToSubjectPriority(payload.priority),
+        weeklyGoalMinutes: payload.weeklyGoalMinutes ?? 240,
+        isArchived: false,
+        weeklyMinutes: 0,
+        targetSharePercent: 15,
+        consistencyPercent: 100,
+        sessionsCount: 0,
+        updatedAt: nowIso,
+        schemaVersion: KRONOS_SCHEMA_VERSION,
+      };
+      const nextSubjects = [...latestStateRef.current.rawSubjects, newSubject];
+      latestStateRef.current.rawSubjects = nextSubjects;
+      setRawSubjects(nextSubjects);
+      setSelectedSubjectIdState(id);
+      void syncCatalogToCloudIfSignedIn(
+        nextSubjects,
+        latestStateRef.current.ddayProjects,
+      );
+      return newSubject;
+    },
+    [syncCatalogToCloudIfSignedIn],
+  );
 
   const updateSubject = useCallback(
     (subjectId: string, partial: UpdateSubjectPayload) => {
       const nowIso = new Date().toISOString();
-      setRawSubjects((prev) =>
-        prev.map((s) => {
-          if (s.id !== subjectId) return s;
-          const nextName =
-            partial.name !== undefined ? partial.name.trim() : s.name;
-          const nextPriority = partial.priority ?? s.priority;
-          return {
-            ...s,
-            ...partial,
-            name: nextName,
-            shortCode:
-              partial.name !== undefined
-                ? deriveShortCode(nextName)
-                : s.shortCode,
-            priority: nextPriority,
-            defaultPriority: priorityLevelToSubjectPriority(nextPriority),
-            updatedAt: nowIso,
-            schemaVersion: KRONOS_SCHEMA_VERSION,
-          };
-        }),
+      const nextSubjects = latestStateRef.current.rawSubjects.map((s) => {
+        if (s.id !== subjectId) return s;
+        const nextName =
+          partial.name !== undefined ? partial.name.trim() : s.name;
+        const nextPriority = partial.priority ?? s.priority;
+        return {
+          ...s,
+          ...partial,
+          name: nextName,
+          shortCode:
+            partial.name !== undefined
+              ? deriveShortCode(nextName)
+              : s.shortCode,
+          priority: nextPriority,
+          defaultPriority: priorityLevelToSubjectPriority(nextPriority),
+          updatedAt: nowIso,
+          schemaVersion: KRONOS_SCHEMA_VERSION,
+        };
+      });
+      latestStateRef.current.rawSubjects = nextSubjects;
+      setRawSubjects(nextSubjects);
+      void syncCatalogToCloudIfSignedIn(
+        nextSubjects,
+        latestStateRef.current.ddayProjects,
       );
     },
-    [],
+    [syncCatalogToCloudIfSignedIn],
   );
 
   const updateSubjectPriority = useCallback(
@@ -588,11 +1053,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const toggleArchiveSubject = useCallback(
     (subjectId: string): { ok: boolean; error?: string } => {
-      const target = rawSubjects.find((s) => s.id === subjectId);
+      const target = latestStateRef.current.rawSubjects.find(
+        (s) => s.id === subjectId,
+      );
       if (!target) {
         return { ok: false, error: 'Disciplina não encontrada.' };
       }
-      if (!target.isArchived && activeTimer?.subjectId === subjectId) {
+      if (
+        !target.isArchived &&
+        latestStateRef.current.activeTimer?.subjectId === subjectId
+      ) {
         return {
           ok: false,
           error:
@@ -600,21 +1070,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       }
       const nowIso = new Date().toISOString();
-      setRawSubjects((prev) =>
-        prev.map((s) =>
-          s.id === subjectId
-            ? {
-                ...s,
-                isArchived: !s.isArchived,
-                updatedAt: nowIso,
-                schemaVersion: KRONOS_SCHEMA_VERSION,
-              }
-            : s,
-        ),
+      const nextSubjects = latestStateRef.current.rawSubjects.map((s) =>
+        s.id === subjectId
+          ? {
+              ...s,
+              isArchived: !s.isArchived,
+              updatedAt: nowIso,
+              schemaVersion: KRONOS_SCHEMA_VERSION,
+            }
+          : s,
+      );
+      latestStateRef.current.rawSubjects = nextSubjects;
+      setRawSubjects(nextSubjects);
+      void syncCatalogToCloudIfSignedIn(
+        nextSubjects,
+        latestStateRef.current.ddayProjects,
       );
       return { ok: true };
     },
-    [rawSubjects, activeTimer?.subjectId],
+    [syncCatalogToCloudIfSignedIn],
   );
 
   // Reactive Dia D Computed Projects
@@ -638,88 +1112,121 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [subjects, sessions, ddayProjects],
   );
 
-  const addDDayProject = useCallback((payload: AddDDayPayload): DDayProject => {
-    const id = `dday-${Date.now().toString(36)}-${Math.random()
-      .toString(36)
-      .slice(2, 5)}`;
-    const nowIso = new Date().toISOString();
-    const newProject: DDayProject = {
-      id,
-      title: payload.title.trim(),
-      subtitle: payload.subtitle?.trim() || undefined,
-      examDateTime: payload.examDateTime,
-      createdAt: nowIso,
-      dailySleepHours: Math.min(14, Math.max(0, payload.dailySleepHours)),
-      subjects: payload.subjects,
-      status: 'active',
-      updatedAt: nowIso,
-      schemaVersion: KRONOS_SCHEMA_VERSION,
-    };
-    setDDayProjects((prev) => [newProject, ...prev]);
-    setActiveDDayId(id);
-    return newProject;
-  }, []);
+  const addDDayProject = useCallback(
+    (payload: AddDDayPayload): DDayProject => {
+      const id = `dday-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 5)}`;
+      const nowIso = new Date().toISOString();
+      const newProject: DDayProject = {
+        id,
+        title: payload.title.trim(),
+        subtitle: payload.subtitle?.trim() || undefined,
+        examDateTime: payload.examDateTime,
+        createdAt: nowIso,
+        dailySleepHours: Math.min(14, Math.max(0, payload.dailySleepHours)),
+        subjects: payload.subjects,
+        status: 'active',
+        updatedAt: nowIso,
+        schemaVersion: KRONOS_SCHEMA_VERSION,
+      };
+      const nextProjects = [newProject, ...latestStateRef.current.ddayProjects];
+      latestStateRef.current.ddayProjects = nextProjects;
+      setDDayProjects(nextProjects);
+      setActiveDDayId(id);
+      void syncCatalogToCloudIfSignedIn(
+        latestStateRef.current.rawSubjects,
+        nextProjects,
+      );
+      return newProject;
+    },
+    [syncCatalogToCloudIfSignedIn],
+  );
 
   const updateDDayProject = useCallback(
     (id: string, partial: Partial<Omit<DDayProject, 'id' | 'createdAt'>>) => {
       const nowIso = new Date().toISOString();
-      setDDayProjects((prev) =>
-        prev.map((p) =>
-          p.id === id
-            ? {
-                ...p,
-                ...partial,
-                updatedAt: nowIso,
-                schemaVersion: KRONOS_SCHEMA_VERSION,
-              }
-            : p,
-        ),
-      );
-    },
-    [],
-  );
-
-  const deleteDDayProject = useCallback((id: string) => {
-    setDDayProjects((prev) => {
-      const remaining = prev.filter((p) => p.id !== id);
-      setActiveDDayId((curr) =>
-        curr === id ? (remaining[0]?.id ?? '') : curr,
-      );
-      return remaining;
-    });
-  }, []);
-
-  const toggleArchiveDDayProject = useCallback((id: string) => {
-    const nowIso = new Date().toISOString();
-    setDDayProjects((prev) =>
-      prev.map((p) =>
+      const nextProjects = latestStateRef.current.ddayProjects.map((p) =>
         p.id === id
           ? {
               ...p,
-              status: p.status === 'archived' ? 'active' : 'archived',
+              ...partial,
               updatedAt: nowIso,
               schemaVersion: KRONOS_SCHEMA_VERSION,
             }
           : p,
-      ),
-    );
-  }, []);
+      );
+      latestStateRef.current.ddayProjects = nextProjects;
+      setDDayProjects(nextProjects);
+      void syncCatalogToCloudIfSignedIn(
+        latestStateRef.current.rawSubjects,
+        nextProjects,
+      );
+    },
+    [syncCatalogToCloudIfSignedIn],
+  );
+
+  const deleteDDayProject = useCallback(
+    (id: string) => {
+      const remaining = latestStateRef.current.ddayProjects.filter(
+        (p) => p.id !== id,
+      );
+      latestStateRef.current.ddayProjects = remaining;
+      setDDayProjects(remaining);
+      setActiveDDayId((curr) => (curr === id ? (remaining[0]?.id ?? '') : curr));
+      void syncCatalogToCloudIfSignedIn(
+        latestStateRef.current.rawSubjects,
+        remaining,
+      );
+    },
+    [syncCatalogToCloudIfSignedIn],
+  );
+
+  const toggleArchiveDDayProject = useCallback(
+    (id: string) => {
+      const nowIso = new Date().toISOString();
+      const nextProjects = latestStateRef.current.ddayProjects.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              status:
+                p.status === 'archived'
+                  ? ('active' as const)
+                  : ('archived' as const),
+              updatedAt: nowIso,
+              schemaVersion: KRONOS_SCHEMA_VERSION,
+            }
+          : p,
+      );
+      latestStateRef.current.ddayProjects = nextProjects;
+      setDDayProjects(nextProjects);
+      void syncCatalogToCloudIfSignedIn(
+        latestStateRef.current.rawSubjects,
+        nextProjects,
+      );
+    },
+    [syncCatalogToCloudIfSignedIn],
+  );
 
   // ========================================================================
-  // Real-Time Timer Actions
+  // Real-Time Timer Actions (with Live Timer Handoff sync)
   // ========================================================================
 
   const startTimer = useCallback(
     (subjectId: string, mode: TimerMode, targetMinutes?: number) => {
       if (!subjectId) return;
-      const validSubject = rawSubjects.find(
+      const validSubject = latestStateRef.current.rawSubjects.find(
         (s) => s.id === subjectId && !s.isArchived,
       );
       if (!validSubject) return;
 
       const resolvedMinutes =
         mode === 'countdown'
-          ? Math.max(1, targetMinutes ?? preferences.defaultFocusMinutes)
+          ? Math.max(
+              1,
+              targetMinutes ??
+                latestStateRef.current.preferences.defaultFocusMinutes,
+            )
           : 0;
       const timer: ActiveTimerState = {
         id: `timer-${Date.now().toString(36)}`,
@@ -735,136 +1242,169 @@ export function AppProvider({ children }: { children: ReactNode }) {
         overtimeAlertAcknowledged: false,
         overtimeAlertStartedAt: null,
       };
+      latestStateRef.current.activeTimer = timer;
       setSelectedSubjectIdState(subjectId);
       setActiveTimer(timer);
+      setRemoteHandoffDeviceLabel(null);
       setIsFocusMinimized(false);
       setTransientOrbState(null);
       setOrbPulseNonce((n) => n + 1);
+      void syncActiveTimerToCloudIfSignedIn(timer);
     },
-    [rawSubjects, preferences.defaultFocusMinutes],
+    [syncActiveTimerToCloudIfSignedIn],
   );
 
   const startQuickSubjectSession = useCallback(
     (subjectId: string) => {
       if (!subjectId) return;
-      const validSubject = rawSubjects.find(
+      const validSubject = latestStateRef.current.rawSubjects.find(
         (s) => s.id === subjectId && !s.isArchived,
       );
       if (!validSubject) return;
       unlockAudioContext();
-      startTimer(subjectId, 'countdown', preferences.defaultFocusMinutes);
+      startTimer(
+        subjectId,
+        'countdown',
+        latestStateRef.current.preferences.defaultFocusMinutes,
+      );
     },
-    [rawSubjects, startTimer, preferences.defaultFocusMinutes],
+    [startTimer],
   );
 
   const pauseTimer = useCallback(
     (options?: { countPause?: boolean; capAtSeconds?: number }) => {
+      const prev = latestStateRef.current.activeTimer;
+      if (!prev || prev.pausedAt !== null) return;
       const countPause = options?.countPause ?? true;
       const capAtSeconds = options?.capAtSeconds;
-      setActiveTimer((prev) => {
-        if (!prev || prev.pausedAt !== null) return prev;
-        const pausedAt =
-          capAtSeconds !== undefined
-            ? prev.startedAt + prev.accumulatedPausedMs + capAtSeconds * 1000
-            : Date.now();
-        return {
-          ...prev,
-          pausedAt,
-          pauseCount: countPause ? prev.pauseCount + 1 : prev.pauseCount,
-        };
-      });
+      const pausedAt =
+        capAtSeconds !== undefined
+          ? prev.startedAt + prev.accumulatedPausedMs + capAtSeconds * 1000
+          : Date.now();
+      const nextTimer: ActiveTimerState = {
+        ...prev,
+        pausedAt,
+        pauseCount: countPause ? prev.pauseCount + 1 : prev.pauseCount,
+      };
+      latestStateRef.current.activeTimer = nextTimer;
+      setActiveTimer(nextTimer);
+      setRemoteHandoffDeviceLabel(null);
+      void syncActiveTimerToCloudIfSignedIn(nextTimer);
     },
-    [],
+    [syncActiveTimerToCloudIfSignedIn],
   );
 
   const resumeTimer = useCallback(() => {
-    setActiveTimer((prev) => {
-      if (!prev || prev.pausedAt === null) return prev;
-      const pausedDuration = Math.max(0, Date.now() - prev.pausedAt);
-      return {
-        ...prev,
-        pausedAt: null,
-        accumulatedPausedMs: prev.accumulatedPausedMs + pausedDuration,
-      };
-    });
-  }, []);
+    const prev = latestStateRef.current.activeTimer;
+    if (!prev || prev.pausedAt === null) return;
+    const pausedDuration = Math.max(0, Date.now() - prev.pausedAt);
+    const nextTimer: ActiveTimerState = {
+      ...prev,
+      pausedAt: null,
+      accumulatedPausedMs: prev.accumulatedPausedMs + pausedDuration,
+    };
+    latestStateRef.current.activeTimer = nextTimer;
+    setActiveTimer(nextTimer);
+    setRemoteHandoffDeviceLabel(null);
+    void syncActiveTimerToCloudIfSignedIn(nextTimer);
+  }, [syncActiveTimerToCloudIfSignedIn]);
 
   const triggerOvertimeHeartbeat = useCallback(() => {
-    setActiveTimer((prev) => {
-      if (
-        !prev ||
-        prev.overtimeAlertAcknowledged ||
-        prev.overtimeAlertStartedAt !== null
-      ) {
-        return prev;
-      }
-      return {
-        ...prev,
-        overtimeAlertStartedAt: Date.now(),
-      };
-    });
-  }, []);
+    const prev = latestStateRef.current.activeTimer;
+    if (
+      !prev ||
+      prev.overtimeAlertAcknowledged ||
+      prev.overtimeAlertStartedAt !== null
+    ) {
+      return;
+    }
+    const nextTimer: ActiveTimerState = {
+      ...prev,
+      overtimeAlertStartedAt: Date.now(),
+    };
+    latestStateRef.current.activeTimer = nextTimer;
+    setActiveTimer(nextTimer);
+    void syncActiveTimerToCloudIfSignedIn(nextTimer);
+  }, [syncActiveTimerToCloudIfSignedIn]);
 
   const acknowledgeOvertimeHeartbeat = useCallback(() => {
-    setActiveTimer((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        overtimeAlertAcknowledged: true,
-        overtimeAlertStartedAt: null,
-      };
-    });
+    const prev = latestStateRef.current.activeTimer;
+    if (!prev) return;
+    const nextTimer: ActiveTimerState = {
+      ...prev,
+      overtimeAlertAcknowledged: true,
+      overtimeAlertStartedAt: null,
+    };
+    latestStateRef.current.activeTimer = nextTimer;
+    setActiveTimer(nextTimer);
     setTransientOrbState(null);
-  }, []);
+    void syncActiveTimerToCloudIfSignedIn(nextTimer);
+  }, [syncActiveTimerToCloudIfSignedIn]);
 
   const registerQuickLookup = useCallback(() => {
-    setActiveTimer((prev) =>
-      prev ? { ...prev, quickLookups: prev.quickLookups + 1 } : prev,
-    );
-  }, []);
+    const prev = latestStateRef.current.activeTimer;
+    if (!prev) return;
+    const nextTimer: ActiveTimerState = {
+      ...prev,
+      quickLookups: prev.quickLookups + 1,
+    };
+    latestStateRef.current.activeTimer = nextTimer;
+    setActiveTimer(nextTimer);
+    void syncActiveTimerToCloudIfSignedIn(nextTimer);
+  }, [syncActiveTimerToCloudIfSignedIn]);
 
   const registerShieldBreak = useCallback(() => {
-    setActiveTimer((prev) =>
-      prev ? { ...prev, shieldBreaks: prev.shieldBreaks + 1 } : prev,
-    );
-  }, []);
+    const prev = latestStateRef.current.activeTimer;
+    if (!prev) return;
+    const nextTimer: ActiveTimerState = {
+      ...prev,
+      shieldBreaks: prev.shieldBreaks + 1,
+    };
+    latestStateRef.current.activeTimer = nextTimer;
+    setActiveTimer(nextTimer);
+    void syncActiveTimerToCloudIfSignedIn(nextTimer);
+  }, [syncActiveTimerToCloudIfSignedIn]);
 
   const discardActiveTimer = useCallback(() => {
+    latestStateRef.current.activeTimer = null;
     setActiveTimer(null);
     setIsFocusMinimized(false);
     setTransientOrbState(null);
-  }, []);
+    setRemoteHandoffDeviceLabel(null);
+    void syncActiveTimerToCloudIfSignedIn(null);
+  }, [syncActiveTimerToCloudIfSignedIn]);
 
   const completeActiveTimer = useCallback(
     (
       adjustedTotalSeconds: number,
       subjectiveFocus: SubjectiveFocusScore,
     ): StudySession | null => {
-      if (!activeTimer) return null;
+      const currentTimer = latestStateRef.current.activeTimer;
+      if (!currentTimer) return null;
 
       const safeTotalSeconds = Math.max(1, Math.round(adjustedTotalSeconds));
-      const plannedSeconds = activeTimer.targetSeconds;
+      const plannedSeconds = currentTimer.targetSeconds;
       const baseSeconds =
-        activeTimer.mode === 'countdown'
+        currentTimer.mode === 'countdown'
           ? Math.min(safeTotalSeconds, plannedSeconds)
           : safeTotalSeconds;
       const overtimeSeconds =
-        activeTimer.mode === 'countdown'
+        currentTimer.mode === 'countdown'
           ? Math.max(0, safeTotalSeconds - plannedSeconds)
           : 0;
 
       const quality = calculateRealQuality({
-        pauseCount: activeTimer.pauseCount,
-        shieldBreaks: activeTimer.shieldBreaks,
+        pauseCount: currentTimer.pauseCount,
+        shieldBreaks: currentTimer.shieldBreaks,
         overtimeSeconds,
-        mode: activeTimer.mode,
+        mode: currentTimer.mode,
         subjectiveFocus,
       });
 
-      const startDate = new Date(activeTimer.startedAt);
-      const wallEndMs = activeTimer.pausedAt ?? Date.now();
+      const startDate = new Date(currentTimer.startedAt);
+      const wallEndMs = currentTimer.pausedAt ?? Date.now();
       const endDate = new Date(
-        Math.max(wallEndMs, activeTimer.startedAt + safeTotalSeconds * 1000),
+        Math.max(wallEndMs, currentTimer.startedAt + safeTotalSeconds * 1000),
       );
 
       const endedIso = endDate.toISOString();
@@ -872,8 +1412,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         id: `sess-${Date.now().toString(36)}-${Math.random()
           .toString(36)
           .slice(2, 6)}`,
-        subjectId: activeTimer.subjectId,
-        mode: activeTimer.mode,
+        subjectId: currentTimer.subjectId,
+        mode: currentTimer.mode,
         startedAt: startDate.toISOString(),
         endedAt: endedIso,
         hourOfDay: startDate.getHours(),
@@ -882,9 +1422,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         baseSeconds,
         overtimeSeconds,
         totalSeconds: safeTotalSeconds,
-        pauseCount: activeTimer.pauseCount,
-        quickLookups: activeTimer.quickLookups,
-        shieldBreaks: activeTimer.shieldBreaks,
+        pauseCount: currentTimer.pauseCount,
+        quickLookups: currentTimer.quickLookups,
+        shieldBreaks: currentTimer.shieldBreaks,
         subjectiveFocus,
         realQuality: quality.realQuality,
         effectiveSeconds: Math.round(safeTotalSeconds * quality.realQuality),
@@ -892,18 +1432,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
         schemaVersion: KRONOS_SCHEMA_VERSION,
       };
 
-      // Single Source of Truth: pushing to sessions[] reactively updates Hoje, Dia D, Radar & Matérias
-      setSessions((prev) => [...prev, newSession]);
+      const nextSessions = [...latestStateRef.current.sessions, newSession];
+      latestStateRef.current.sessions = nextSessions;
+      latestStateRef.current.activeTimer = null;
 
+      setSessions(nextSessions);
       setActiveTimer(null);
       setIsFocusMinimized(false);
       setTransientOrbState(null);
+      setRemoteHandoffDeviceLabel(null);
       setCelebrationActive(true);
       setOrbPulseNonce((n) => n + 1);
 
+      const uid = latestStateRef.current.authUser?.uid;
+      if (uid && isFirebaseConfigured) {
+        setSyncStatus('syncing');
+        void Promise.all([
+          pushSessionToCloud(uid, newSession),
+          pushActiveTimerHandoff(uid, null),
+        ])
+          .then(() => markSyncedNow())
+          .catch(() => handleCloudMutationError());
+      }
+
       return newSession;
     },
-    [activeTimer],
+    [markSyncedNow, handleCloudMutationError],
   );
 
   // ========================================================================
@@ -928,62 +1482,110 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       const { data } = result;
+      const previousSessionIds = new Set(
+        latestStateRef.current.sessions.map((s) => s.id),
+      );
+      const nextSessionIds = new Set(data.sessions.map((s) => s.id));
+      const obsoleteIds = [...previousSessionIds].filter(
+        (id) => !nextSessionIds.has(id),
+      );
+
       setSeedDisabledInStorage();
+      const normSubjects = normalizePersistedSubjects(data.subjects);
+      const normProjects = normalizePersistedDDays(data.ddayProjects);
+      const normSessions = normalizePersistedSessions(data.sessions);
+
+      latestStateRef.current.activeTimer = null;
+      latestStateRef.current.preferences = data.preferences;
+      latestStateRef.current.rawSubjects = normSubjects;
+      latestStateRef.current.ddayProjects = normProjects;
+      latestStateRef.current.sessions = normSessions;
+
       setActiveTimer(null);
+      setRemoteHandoffDeviceLabel(null);
       setIsFocusMinimized(false);
       setTransientOrbState(null);
       setCelebrationActive(false);
 
       setPreferences(data.preferences);
-      setRawSubjects(normalizePersistedSubjects(data.subjects));
-      setDDayProjects(data.ddayProjects);
-      setSessions(data.sessions);
+      setRawSubjects(normSubjects);
+      setDDayProjects(normProjects);
+      setSessions(normSessions);
 
       const nextSubId =
-        data.subjects.find((s) => !s.isArchived)?.id ??
-        data.subjects[0]?.id ??
+        normSubjects.find((s) => !s.isArchived)?.id ??
+        normSubjects[0]?.id ??
         '';
       setSelectedSubjectIdState(nextSubId);
 
       const nextDDayId =
-        data.ddayProjects.find((p) => p.status === 'active')?.id ??
-        data.ddayProjects[0]?.id ??
+        normProjects.find((p) => p.status === 'active')?.id ??
+        normProjects[0]?.id ??
         '';
       setActiveDDayId(nextDDayId);
       setOrbPulseNonce((n) => n + 1);
 
+      const uid = latestStateRef.current.authUser?.uid;
+      if (uid && isFirebaseConfigured) {
+        setSyncStatus('syncing');
+        void Promise.all([
+          pushProfileAndPrefsToCloud(uid, data.preferences, true),
+          pushCatalogToCloud(uid, normSubjects, normProjects),
+          pushSessionsBatchToCloud(uid, normSessions),
+          deleteSessionsFromCloud(uid, obsoleteIds),
+          pushActiveTimerHandoff(uid, null),
+        ])
+          .then(() => markSyncedNow())
+          .catch(() => handleCloudMutationError());
+      }
+
       return result;
     },
-    [],
+    [markSyncedNow, handleCloudMutationError],
   );
 
   const clearDemoData = useCallback(() => {
     setSeedDisabledInStorage();
+    const currentSubjects = latestStateRef.current.rawSubjects;
+    const currentProjects = latestStateRef.current.ddayProjects;
+    const currentSessions = latestStateRef.current.sessions;
+    const currentTimer = latestStateRef.current.activeTimer;
+
     const filtered = filterOutDemoData({
-      subjects: rawSubjects,
-      ddayProjects,
-      sessions,
-      activeTimer,
+      subjects: currentSubjects,
+      ddayProjects: currentProjects,
+      sessions: currentSessions,
+      activeTimer: currentTimer,
     });
 
-    const removedSessions = sessions.length - filtered.sessions.length;
-    const removedProjects = ddayProjects.length - filtered.ddayProjects.length;
-    const removedSubjects = rawSubjects.length - filtered.subjects.length;
+    const removedSessions = currentSessions.length - filtered.sessions.length;
+    const removedProjects =
+      currentProjects.length - filtered.ddayProjects.length;
+    const removedSubjects = currentSubjects.length - filtered.subjects.length;
+
+    const keptIds = new Set(filtered.sessions.map((s) => s.id));
+    const removedSessionIds = currentSessions
+      .filter((s) => !keptIds.has(s.id))
+      .map((s) => s.id);
+
+    latestStateRef.current.sessions = filtered.sessions;
+    latestStateRef.current.ddayProjects = filtered.ddayProjects;
+    latestStateRef.current.rawSubjects = filtered.subjects;
+    if (filtered.activeTimer !== currentTimer) {
+      latestStateRef.current.activeTimer = filtered.activeTimer;
+      setActiveTimer(filtered.activeTimer);
+      setRemoteHandoffDeviceLabel(null);
+    }
 
     setSessions(filtered.sessions);
     setDDayProjects(filtered.ddayProjects);
     setRawSubjects(filtered.subjects);
-    if (filtered.activeTimer !== activeTimer) {
-      setActiveTimer(filtered.activeTimer);
-    }
 
     const nextActiveSub =
       filtered.subjects.find((s) => !s.isArchived)?.id ??
       filtered.subjects[0]?.id ??
       '';
-    if (
-      !filtered.subjects.some((s) => s.id === selectedSubjectId)
-    ) {
+    if (!filtered.subjects.some((s) => s.id === selectedSubjectId)) {
       setSelectedSubjectIdState(nextActiveSub);
     }
 
@@ -991,9 +1593,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       filtered.ddayProjects.find((p) => p.status === 'active')?.id ??
       filtered.ddayProjects[0]?.id ??
       '';
-    if (
-      !filtered.ddayProjects.some((p) => p.id === activeDDayId)
-    ) {
+    if (!filtered.ddayProjects.some((p) => p.id === activeDDayId)) {
       setActiveDDayId(nextActiveDDay);
     }
 
@@ -1001,14 +1601,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTransientOrbState(null);
     setOrbPulseNonce((n) => n + 1);
 
+    const uid = latestStateRef.current.authUser?.uid;
+    if (uid && isFirebaseConfigured) {
+      setSyncStatus('syncing');
+      void Promise.all([
+        pushProfileAndPrefsToCloud(uid, latestStateRef.current.preferences, true),
+        pushCatalogToCloud(uid, filtered.subjects, filtered.ddayProjects),
+        deleteSessionsFromCloud(uid, removedSessionIds),
+        filtered.activeTimer !== currentTimer
+          ? pushActiveTimerHandoff(uid, filtered.activeTimer)
+          : Promise.resolve(),
+      ])
+        .then(() => markSyncedNow())
+        .catch(() => handleCloudMutationError());
+    }
+
     return { removedSessions, removedProjects, removedSubjects };
-  }, [rawSubjects, ddayProjects, sessions, activeTimer, selectedSubjectId, activeDDayId]);
+  }, [selectedSubjectId, activeDDayId, markSyncedNow, handleCloudMutationError]);
 
   const factoryResetAllData = useCallback(() => {
     setSeedDisabledInStorage();
     cleanupLegacyStorageKeys();
 
+    const oldSessionIds = latestStateRef.current.sessions.map((s) => s.id);
+    const nextPrefs: UserPreferences = {
+      ...DEFAULT_USER_PREFERENCES,
+      atmosphere: latestStateRef.current.preferences.atmosphere,
+      updatedAt: new Date().toISOString(),
+      schemaVersion: KRONOS_SCHEMA_VERSION,
+    };
+
+    latestStateRef.current.activeTimer = null;
+    latestStateRef.current.sessions = [];
+    latestStateRef.current.ddayProjects = [];
+    latestStateRef.current.rawSubjects = [];
+    latestStateRef.current.preferences = nextPrefs;
+
     setActiveTimer(null);
+    setRemoteHandoffDeviceLabel(null);
     setIsFocusMinimized(false);
     setTransientOrbState(null);
     setCelebrationActive(false);
@@ -1018,15 +1648,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setRawSubjects([]);
     setSelectedSubjectIdState('');
     setActiveDDayId('');
-    setPreferences((prev) => ({
-      ...DEFAULT_USER_PREFERENCES,
-      atmosphere: prev.atmosphere,
-      updatedAt: new Date().toISOString(),
-      schemaVersion: KRONOS_SCHEMA_VERSION,
-    }));
+    setPreferences(nextPrefs);
     setActiveTab('hoje');
     setOrbPulseNonce((n) => n + 1);
-  }, []);
+
+    const uid = latestStateRef.current.authUser?.uid;
+    if (uid && isFirebaseConfigured) {
+      setSyncStatus('syncing');
+      void Promise.all([
+        pushProfileAndPrefsToCloud(uid, nextPrefs, true),
+        pushCatalogToCloud(uid, [], []),
+        deleteSessionsFromCloud(uid, oldSessionIds),
+        pushActiveTimerHandoff(uid, null),
+      ])
+        .then(() => markSyncedNow())
+        .catch(() => handleCloudMutationError());
+    }
+  }, [markSyncedNow, handleCloudMutationError]);
 
   // End post-session celebration badge after 7 seconds
   useEffect(() => {
@@ -1128,6 +1766,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id);
   }, [activeTimer, activeTimerSubject?.name]);
 
+  const isRemoteHandoffActive =
+    remoteHandoffDeviceLabel !== null && activeTimer !== null;
+
   const value = useMemo<AppContextValue>(
     () => ({
       activeTab,
@@ -1164,6 +1805,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateSettings,
       isSettingsOpen,
       setIsSettingsOpen,
+      settingsSection,
+      setSettingsSection,
+      openSettingsAt,
+      isFirebaseConfigured,
+      firebaseProjectId,
+      authLoading,
+      authUser,
+      authBusy,
+      authError,
+      localModeChosen,
+      enterLocalMode,
+      signInWithGoogle,
+      signOutUser,
+      syncStatus,
+      lastSyncedAt,
+      forceSyncNow,
+      remoteHandoffDeviceLabel,
+      isRemoteHandoffActive,
       sessions,
       activeTimer,
       activeTimerSubject,
@@ -1228,6 +1887,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       settings,
       updateSettings,
       isSettingsOpen,
+      settingsSection,
+      openSettingsAt,
+      authLoading,
+      authUser,
+      authBusy,
+      authError,
+      localModeChosen,
+      enterLocalMode,
+      signInWithGoogle,
+      signOutUser,
+      syncStatus,
+      lastSyncedAt,
+      forceSyncNow,
+      remoteHandoffDeviceLabel,
+      isRemoteHandoffActive,
       sessions,
       activeTimer,
       activeTimerSubject,

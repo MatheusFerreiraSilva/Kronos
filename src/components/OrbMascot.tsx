@@ -146,7 +146,7 @@ export function OrbMascot({
         initial={orbPulseNonce > 0 ? { scale: 0.94 } : false}
         animate={{ scale: 1 }}
         transition={{ type: 'spring', stiffness: 440, damping: 24 }}
-        className="bento-subcard inline-flex items-center gap-2 px-2.5 py-1.5 rounded-full min-w-0"
+        className="bento-subcard inline-flex items-center gap-2 px-2 sm:px-2.5 py-1.5 rounded-full shrink-0"
         style={{
           boxShadow: `inset 0 1px 0 0 var(--specular-highlight), 0 4px 16px -6px ${rimGlow}`,
         }}
@@ -157,7 +157,7 @@ export function OrbMascot({
           eyeColor={eyeColor}
           state={resolvedState}
         />
-        <span className="text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap truncate max-w-[104px]">
+        <span className="hidden sm:inline text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap truncate max-w-[104px]">
           {meta.compactLabel}
         </span>
       </motion.div>

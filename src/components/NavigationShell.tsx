@@ -41,6 +41,11 @@ export function NavigationShell({ children }: { children: ReactNode }) {
     activeTab,
     setActiveTab,
     setIsSettingsOpen,
+    openSettingsAt,
+    authUser,
+    syncStatus,
+    isRemoteHandoffActive,
+    remoteHandoffDeviceLabel,
     activeTimer,
     activeTimerSubject,
     setIsFocusMinimized,
@@ -52,6 +57,43 @@ export function NavigationShell({ children }: { children: ReactNode }) {
     sessions,
     activeSubjects,
   } = useApp();
+
+  const userInitials = (authUser?.displayName || authUser?.email || 'KR')
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
+
+  const syncDotClass = (() => {
+    if (!authUser) return 'bg-[var(--text-secondary)]';
+    switch (syncStatus) {
+      case 'synced':
+        return 'bg-[var(--accent-lime)]';
+      case 'syncing':
+      case 'offline_queued':
+        return 'bg-amber-400 animate-pulse';
+      case 'error':
+        return 'bg-[var(--accent-coral)]';
+      default:
+        return 'bg-[var(--text-secondary)]';
+    }
+  })();
+
+  const syncLabel = (() => {
+    if (!authUser) return 'Local';
+    switch (syncStatus) {
+      case 'synced':
+        return 'Nuvem';
+      case 'syncing':
+        return 'Sync...';
+      case 'offline_queued':
+        return 'Fila';
+      case 'error':
+        return 'Erro';
+      default:
+        return 'Local';
+    }
+  })();
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const isMac =
@@ -169,22 +211,65 @@ export function NavigationShell({ children }: { children: ReactNode }) {
         aria-label="Navegação principal"
         className="hidden lg:flex lg:flex-col lg:justify-between lg:fixed lg:inset-y-4 lg:left-4 lg:w-[268px] z-30 bento-card rounded-[28px] backdrop-blur-2xl p-4"
       >
-        {/* ZONE 1: Identity, Compact ORB + Live Status & Stage 8 Sync Slot */}
-        <div className="space-y-3">
+        {/* ZONE 1: Identity, Cloud Account/Sync Slot, Compact ORB & Live Timer/Handoff */}
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5">
             <BrandLogo variant="auto" size="md" interactive showWordmark />
-            <span
-              title="Armazenamento local ativo (pronto para sincronização em nuvem)"
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] shrink-0"
+
+            <button
+              type="button"
+              onClick={() => openSettingsAt('account')}
+              title={
+                authUser
+                  ? `${authUser.displayName || authUser.email} • ${syncLabel}`
+                  : 'Modo Local ativo • Clique para gerenciar conta e nuvem'
+              }
+              aria-label={
+                authUser
+                  ? `Conta Google: ${syncLabel}. Abrir configurações de conta`
+                  : 'Modo Local ativo. Abrir configurações de conta'
+              }
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-specular)] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
             >
+              {authUser ? (
+                authUser.photoURL ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="w-4 h-4 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <span className="w-4 h-4 rounded-full bg-[var(--bg-canvas)] text-[9px] font-bold text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+                    {userInitials}
+                  </span>
+                )
+              ) : (
+                <Cloud className="w-3 h-3 opacity-80 shrink-0" />
+              )}
               <span
-                className="w-1.5 h-1.5 rounded-full bg-[var(--accent-lime)]"
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
                 aria-hidden="true"
               />
-              <Cloud className="w-3 h-3 opacity-80" />
-              <span>Local</span>
-            </span>
+              <span>{syncLabel}</span>
+            </button>
           </div>
+
+          {!authUser && (
+            <button
+              type="button"
+              onClick={() => openSettingsAt('account')}
+              className="w-full min-h-[34px] px-3 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 hover:border-[var(--accent-primary)] text-[11px] font-semibold text-[var(--text-primary)] flex items-center justify-between gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+            >
+              <span className="flex items-center gap-1.5 min-w-0 truncate">
+                <Cloud className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                <span className="truncate">Conectar Google</span>
+              </span>
+              <span className="text-[10px] text-[var(--accent-primary)] shrink-0">
+                Nuvem
+              </span>
+            </button>
+          )}
 
           <div className="bento-subcard p-3 rounded-[20px] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -198,31 +283,46 @@ export function NavigationShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setIsFocusMinimized(false)}
-                className="w-full text-left pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 cursor-pointer group"
+                className="w-full text-left pt-2 border-t border-[var(--border-subtle)] space-y-1.5 cursor-pointer group"
                 aria-label={`Sessão ativa em ${liveTimerReadout.subjectName}: ${liveTimerReadout.clock}. Clique para expandir`}
               >
-                <div className="min-w-0 flex items-center gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: liveTimerReadout.subjectColor,
+                        boxShadow: `0 0 8px ${liveTimerReadout.subjectColor}`,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="text-xs font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--accent-primary)] transition-colors">
+                      {liveTimerReadout.subjectName}
+                    </span>
+                  </div>
                   <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: liveTimerReadout.subjectColor,
-                      boxShadow: `0 0 8px ${liveTimerReadout.subjectColor}`,
-                    }}
-                    aria-hidden="true"
-                  />
-                  <span className="text-xs font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--accent-primary)] transition-colors">
-                    {liveTimerReadout.subjectName}
+                    className={`font-display-tabular text-xs font-bold shrink-0 ${
+                      liveTimerReadout.isOvertime
+                        ? 'text-[var(--accent-lime-text)]'
+                        : 'text-[var(--accent-primary)]'
+                    }`}
+                  >
+                    {liveTimerReadout.clock}
                   </span>
                 </div>
-                <span
-                  className={`font-display-tabular text-xs font-bold shrink-0 ${
-                    liveTimerReadout.isOvertime
-                      ? 'text-[var(--accent-lime-text)]'
-                      : 'text-[var(--accent-primary)]'
-                  }`}
-                >
-                  {liveTimerReadout.clock}
-                </span>
+
+                {isRemoteHandoffActive && (
+                  <div
+                    title={`Cronômetro sincronizado de ${remoteHandoffDeviceLabel}`}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[var(--accent-lime-text)]/40 bg-[var(--accent-lime-soft)] text-[var(--accent-lime-text)]"
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-[var(--accent-lime)] animate-pulse"
+                      aria-hidden="true"
+                    />
+                    <span>Handoff Ativo</span>
+                  </div>
+                )}
               </button>
             ) : (
               <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
@@ -353,6 +453,36 @@ export function NavigationShell({ children }: { children: ReactNode }) {
           <OrbMascot compact />
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => openSettingsAt('account')}
+              aria-label={
+                authUser
+                  ? `Conta Google: ${syncLabel}. Abrir conta e nuvem`
+                  : 'Modo Local. Conectar conta Google'
+              }
+              className="bento-subcard min-h-[44px] px-2.5 flex items-center gap-1.5 rounded-[14px] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+            >
+              {authUser?.photoURL ? (
+                <img
+                  src={authUser.photoURL}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="w-5 h-5 rounded-full object-cover shrink-0"
+                />
+              ) : authUser ? (
+                <span className="w-5 h-5 rounded-full bg-[var(--bg-canvas)] text-[10px] font-bold text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+                  {userInitials}
+                </span>
+              ) : (
+                <Cloud className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+              )}
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${syncDotClass}`}
+                aria-hidden="true"
+              />
+            </button>
+
             <AtmosphereQuickSelector placement="mobile-header" />
 
             <motion.button
