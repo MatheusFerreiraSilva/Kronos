@@ -83,11 +83,36 @@ function canAutoPlayAudio(): boolean {
   return true;
 }
 
+function resolveSoundEnabled(explicitFlag?: boolean): boolean {
+  if (explicitFlag === false) return false;
+  if (typeof window !== 'undefined') {
+    try {
+      const prefsRaw = window.localStorage.getItem('kronos_preferences_v1');
+      if (prefsRaw) {
+        const parsed = JSON.parse(prefsRaw) as { soundEnabled?: boolean };
+        if (typeof parsed?.soundEnabled === 'boolean') {
+          return parsed.soundEnabled;
+        }
+      }
+      const legacyRaw = window.localStorage.getItem('kronos_settings_v1');
+      if (legacyRaw) {
+        const parsed = JSON.parse(legacyRaw) as { soundEnabled?: boolean };
+        if (typeof parsed?.soundEnabled === 'boolean') {
+          return parsed.soundEnabled;
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }
+  return explicitFlag ?? true;
+}
+
 /**
  * Gentle harmonic triad played when countdown hits 00:00 and transitions to Overtime.
  */
-export function playTimerCompleteChime(soundEnabled = true): void {
-  if (!soundEnabled || !canAutoPlayAudio()) return;
+export function playTimerCompleteChime(soundEnabled?: boolean): void {
+  if (!resolveSoundEnabled(soundEnabled) || !canAutoPlayAudio()) return;
   try {
     const ctx = ensureAudioContext();
     if (!ctx) return;
@@ -103,10 +128,29 @@ export function playTimerCompleteChime(soundEnabled = true): void {
 }
 
 /**
- * Subtle double pulse played at 30 minutes of Overtime (Safety Heartbeat).
+ * Explicit preview chime triggered from SettingsModal ("Testar Som").
  */
-export function playHeartbeatChime(soundEnabled = true): void {
-  if (!soundEnabled || !canAutoPlayAudio()) return;
+export function playTestChime(): boolean {
+  try {
+    unlockAudioContext();
+    const ctx = ensureAudioContext();
+    if (!ctx) return false;
+    if (ctx.state === 'suspended') void ctx.resume();
+
+    scheduleTone(ctx, 523.25, 0.0, 0.35, 0.09, 'sine');
+    scheduleTone(ctx, 659.25, 0.1, 0.4, 0.08, 'sine');
+    scheduleTone(ctx, 783.99, 0.2, 0.55, 0.085, 'triangle');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Subtle double pulse played at Overtime Heartbeat interval.
+ */
+export function playHeartbeatChime(soundEnabled?: boolean): void {
+  if (!resolveSoundEnabled(soundEnabled) || !canAutoPlayAudio()) return;
   try {
     const ctx = ensureAudioContext();
     if (!ctx) return;
@@ -122,8 +166,8 @@ export function playHeartbeatChime(soundEnabled = true): void {
 /**
  * Short low precision tone when the 45-second ORB shield grace window expires.
  */
-export function playShieldWarningChime(soundEnabled = true): void {
-  if (!soundEnabled || !canAutoPlayAudio()) return;
+export function playShieldWarningChime(soundEnabled?: boolean): void {
+  if (!resolveSoundEnabled(soundEnabled) || !canAutoPlayAudio()) return;
   try {
     const ctx = ensureAudioContext();
     if (!ctx) return;

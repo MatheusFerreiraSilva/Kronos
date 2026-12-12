@@ -23,16 +23,27 @@ import type {
   TabId,
   ThemeMode,
   TimerMode,
+  UserPreferences,
   UserSettings,
   WeeklyPulseDay,
 } from '../types/kronos';
 import {
   createInitialDDayProjects,
   createInitialSessions,
-  INITIAL_SETTINGS,
   INITIAL_SUBJECTS,
 } from '../data/seedData';
 import { unlockAudioContext } from '../utils/soundEngine';
+import {
+  DEFAULT_USER_PREFERENCES,
+  DISABLE_SEED_STORAGE_KEY,
+  filterOutDemoData,
+  normalizePreferences,
+  PREFERENCES_STORAGE_KEY,
+  preferencesToLegacySettings,
+  serializeBackupPayload,
+  validateAndParseBackupJSON,
+  type BackupImportResult,
+} from '../utils/backupAndReset';
 import {
   ATMOSPHERE_MAP,
   type AtmosphereMeta,
@@ -49,7 +60,6 @@ import {
   formatLiveTimerTitle,
   getAtmosphereBaseTheme,
   getThemeMetaColor,
-  isValidAtmosphereId,
   priorityLevelToSubjectPriority,
 } from '../utils/telemetry';
 
@@ -103,7 +113,7 @@ interface AppContextValue {
   activeSubjects: Subject[];
   selectedSubjectId: string;
   setSelectedSubjectId: (id: string) => void;
-  selectedSubject: Subject;
+  selectedSubject: Subject | undefined;
   addSubject: (payload: AddSubjectPayload) => Subject;
   updateSubject: (subjectId: string, partial: UpdateSubjectPayload) => void;
   updateSubjectPriority: (subjectId: string, priority: PriorityLevel) => void;
@@ -122,13 +132,15 @@ interface AppContextValue {
   deleteDDayProject: (id: string) => void;
   toggleArchiveDDayProject: (id: string) => void;
   criticalDDayAlert: CriticalDDayAlertInfo | null;
+  preferences: UserPreferences;
+  updatePreferences: (partial: Partial<UserPreferences>) => void;
   settings: UserSettings;
   updateSettings: (partial: Partial<UserSettings>) => void;
   isSettingsOpen: boolean;
   setIsSettingsOpen: (open: boolean) => void;
   sessions: StudySession[];
   activeTimer: ActiveTimerState | null;
-  activeTimerSubject: Subject;
+  activeTimerSubject: Subject | undefined;
   isFocusMinimized: boolean;
   setIsFocusMinimized: (minimized: boolean) => void;
   startTimer: (subjectId: string, mode: TimerMode, targetMinutes?: number) => void;
@@ -144,6 +156,10 @@ interface AppContextValue {
     adjustedTotalSeconds: number,
     subjectiveFocus: SubjectiveFocusScore,
   ) => StudySession | null;
+  exportBackupJSON: () => string;
+  importBackupJSON: (jsonString: string) => BackupImportResult;
+  clearDemoData: () => { removedSessions: number; removedProjects: number; removedSubjects: number };
+  factoryResetAllData: () => void;
   todayTotalSeconds: number;
   todayEffectiveSeconds: number;
   todayStudiedMinutes: number;
@@ -185,15 +201,41 @@ function safeWriteJson(key: string, value: unknown): void {
   }
 }
 
-function readPersistedAtmosphere(): AtmosphereId {
-  if (typeof window === 'undefined') return 'obsidian-coral';
+function isSeedDisabledInStorage(): boolean {
+  if (typeof window === 'undefined') return false;
   try {
-    const stored = window.localStorage.getItem(ATMOSPHERE_STORAGE_KEY);
-    if (isValidAtmosphereId(stored)) return stored;
+    return window.localStorage.getItem(DISABLE_SEED_STORAGE_KEY) === 'true';
   } catch {
-    // Ignore storage errors
+    return false;
   }
-  return 'obsidian-coral';
+}
+
+function setSeedDisabledInStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DISABLE_SEED_STORAGE_KEY, 'true');
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function readInitialPreferences(): UserPreferences {
+  if (typeof window === 'undefined') return DEFAULT_USER_PREFERENCES;
+  const rawPrefs = safeReadJson<Partial<UserPreferences> | null>(
+    PREFERENCES_STORAGE_KEY,
+    () => null,
+  );
+  const legacySettings = safeReadJson<Partial<UserSettings> | null>(
+    SETTINGS_STORAGE_KEY,
+    () => null,
+  );
+  let legacyAtmosphere: string | null = null;
+  try {
+    legacyAtmosphere = window.localStorage.getItem(ATMOSPHERE_STORAGE_KEY);
+  } catch {
+    legacyAtmosphere = null;
+  }
+  return normalizePreferences(rawPrefs, legacySettings, legacyAtmosphere);
 }
 
 function normalizePersistedSubjects(raw: Subject[]): Subject[] {
@@ -207,29 +249,42 @@ function normalizePersistedSubjects(raw: Subject[]): Subject[] {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [activeTab, setActiveTab] = useState<TabId>('hoje');
-  const [atmosphere, setAtmosphereState] = useState<AtmosphereId>(
-    readPersistedAtmosphere,
+  const [preferences, setPreferences] = useState<UserPreferences>(
+    readInitialPreferences,
   );
 
-  const [rawSubjects, setRawSubjects] = useState<Subject[]>(() =>
-    normalizePersistedSubjects(
-      safeReadJson<Subject[]>(SUBJECTS_STORAGE_KEY, () => INITIAL_SUBJECTS),
-    ),
-  );
+  const [rawSubjects, setRawSubjects] = useState<Subject[]>(() => {
+    const seedDisabled = isSeedDisabledInStorage();
+    const existing = safeReadJson<Subject[] | null>(
+      SUBJECTS_STORAGE_KEY,
+      () => null,
+    );
+    if (Array.isArray(existing)) {
+      return normalizePersistedSubjects(existing);
+    }
+    if (seedDisabled) {
+      return [];
+    }
+    safeWriteJson(SUBJECTS_STORAGE_KEY, INITIAL_SUBJECTS);
+    return normalizePersistedSubjects(INITIAL_SUBJECTS);
+  });
+
   const [selectedSubjectId, setSelectedSubjectIdState] = useState<string>(
     () =>
-      rawSubjects.find((s) => !s.isArchived)?.id ??
-      rawSubjects[0]?.id ??
-      INITIAL_SUBJECTS[0].id,
+      rawSubjects.find((s) => !s.isArchived)?.id ?? rawSubjects[0]?.id ?? '',
   );
 
   const [ddayProjects, setDDayProjects] = useState<DDayProject[]>(() => {
+    const seedDisabled = isSeedDisabledInStorage();
     const existing = safeReadJson<DDayProject[] | null>(
       DDAY_STORAGE_KEY,
       () => null,
     );
-    if (Array.isArray(existing) && existing.length > 0) {
+    if (Array.isArray(existing)) {
       return existing;
+    }
+    if (seedDisabled) {
+      return [];
     }
     const seeded = createInitialDDayProjects(new Date());
     safeWriteJson(DDAY_STORAGE_KEY, seeded);
@@ -240,20 +295,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () =>
       ddayProjects.find((p) => p.status === 'active')?.id ??
       ddayProjects[0]?.id ??
-      'dday-residencia',
-  );
-
-  const [settings, setSettings] = useState<UserSettings>(() =>
-    safeReadJson<UserSettings>(SETTINGS_STORAGE_KEY, () => INITIAL_SETTINGS),
+      '',
   );
 
   const [sessions, setSessions] = useState<StudySession[]>(() => {
+    const seedDisabled = isSeedDisabledInStorage();
     const existing = safeReadJson<StudySession[] | null>(
       SESSIONS_STORAGE_KEY,
       () => null,
     );
     if (Array.isArray(existing)) {
       return existing;
+    }
+    if (seedDisabled) {
+      return [];
     }
     const seeded = createInitialSessions(new Date());
     safeWriteJson(SESSIONS_STORAGE_KEY, seeded);
@@ -275,8 +330,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [celebrationActive, setCelebrationActive] = useState<boolean>(false);
   const [orbPulseNonce, setOrbPulseNonce] = useState<number>(0);
 
+  const atmosphere = preferences.atmosphere;
   const theme = getAtmosphereBaseTheme(atmosphere);
   const activeAtmosphereMeta = ATMOSPHERE_MAP[atmosphere];
+  const settings = useMemo(
+    () => preferencesToLegacySettings(preferences),
+    [preferences],
+  );
 
   // Persist core stores safely
   useEffect(() => {
@@ -296,19 +356,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [ddayProjects]);
 
   useEffect(() => {
-    safeWriteJson(SETTINGS_STORAGE_KEY, settings);
-  }, [settings]);
-
-  const setAtmosphere = useCallback((next: AtmosphereId) => {
-    setAtmosphereState(next);
+    safeWriteJson(PREFERENCES_STORAGE_KEY, preferences);
+    safeWriteJson(SETTINGS_STORAGE_KEY, preferencesToLegacySettings(preferences));
     if (typeof window !== 'undefined') {
       try {
-        window.localStorage.setItem(ATMOSPHERE_STORAGE_KEY, next);
+        window.localStorage.setItem(
+          ATMOSPHERE_STORAGE_KEY,
+          preferences.atmosphere,
+        );
       } catch {
         // Ignore storage write errors
       }
     }
+  }, [preferences]);
+
+  const updatePreferences = useCallback((partial: Partial<UserPreferences>) => {
+    setPreferences((prev) => normalizePreferences({ ...prev, ...partial }));
   }, []);
+
+  const setAtmosphere = useCallback(
+    (next: AtmosphereId) => {
+      updatePreferences({ atmosphere: next });
+    },
+    [updatePreferences],
+  );
 
   const setTheme = useCallback(
     (nextTheme: ThemeMode) => {
@@ -317,6 +388,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
       );
     },
     [setAtmosphere],
+  );
+
+  const updateSettings = useCallback(
+    (partial: Partial<UserSettings>) => {
+      updatePreferences({
+        ...(partial.dailyGoalMinutes !== undefined
+          ? { dailyGoalMinutes: partial.dailyGoalMinutes }
+          : {}),
+        ...(partial.defaultTimerMinutes !== undefined
+          ? { defaultFocusMinutes: partial.defaultTimerMinutes }
+          : {}),
+        ...(partial.soundEnabled !== undefined
+          ? { soundEnabled: partial.soundEnabled }
+          : {}),
+        ...(partial.hapticEnabled !== undefined
+          ? { hapticEnabled: partial.hapticEnabled }
+          : {}),
+      });
+    },
+    [updatePreferences],
   );
 
   // Sync data-atmosphere, `.light`/`.dark` class on root <html> + dynamic browser <meta name="theme-color">
@@ -336,6 +427,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       metaTheme.setAttribute('content', getThemeMetaColor(atmosphere));
     }
   }, [atmosphere, theme]);
+
+  // Global keyboard shortcut: Cmd+, / Ctrl+, opens or closes SettingsModal
+  useEffect(() => {
+    const handleGlobalShortcut = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        setIsSettingsOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setAtmosphere(theme === 'dark' ? 'alabaster-studio' : 'obsidian-coral');
@@ -375,13 +478,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
   }, [activeTimer, subjects, selectedSubject]);
 
-  // Keep selectedSubjectId pointing to an active subject if archived
+  // Keep selectedSubjectId pointing to an active subject if archived or wiped
   useEffect(() => {
     if (
       activeSubjects.length > 0 &&
       !activeSubjects.some((s) => s.id === selectedSubjectId)
     ) {
       setSelectedSubjectIdState(activeSubjects[0].id);
+    } else if (activeSubjects.length === 0 && selectedSubjectId !== '') {
+      setSelectedSubjectIdState('');
     }
   }, [activeSubjects, selectedSubjectId]);
 
@@ -520,19 +625,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  const updateSettings = useCallback((partial: Partial<UserSettings>) => {
-    setSettings((prev) => ({ ...prev, ...partial }));
-  }, []);
-
   // ========================================================================
   // Real-Time Timer Actions
   // ========================================================================
 
   const startTimer = useCallback(
     (subjectId: string, mode: TimerMode, targetMinutes?: number) => {
+      if (!subjectId) return;
       const resolvedMinutes =
         mode === 'countdown'
-          ? Math.max(1, targetMinutes ?? settings.defaultTimerMinutes)
+          ? Math.max(1, targetMinutes ?? preferences.defaultFocusMinutes)
           : 0;
       const timer: ActiveTimerState = {
         id: `timer-${Date.now().toString(36)}`,
@@ -554,15 +656,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setTransientOrbState(null);
       setOrbPulseNonce((n) => n + 1);
     },
-    [settings.defaultTimerMinutes],
+    [preferences.defaultFocusMinutes],
   );
 
   const startQuickSubjectSession = useCallback(
     (subjectId: string) => {
+      if (!subjectId) return;
       unlockAudioContext();
-      startTimer(subjectId, 'countdown', settings.defaultTimerMinutes);
+      startTimer(subjectId, 'countdown', preferences.defaultFocusMinutes);
     },
-    [startTimer, settings.defaultTimerMinutes],
+    [startTimer, preferences.defaultFocusMinutes],
   );
 
   const pauseTimer = useCallback(
@@ -711,6 +814,125 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [activeTimer],
   );
 
+  // ========================================================================
+  // Backup JSON & 2-Level Reset Governance (with anti-seed-resurrection)
+  // ========================================================================
+
+  const exportBackupJSON = useCallback((): string => {
+    return serializeBackupPayload({
+      preferences,
+      subjects: rawSubjects,
+      ddayProjects,
+      sessions,
+      now: new Date(),
+    });
+  }, [preferences, rawSubjects, ddayProjects, sessions]);
+
+  const importBackupJSON = useCallback(
+    (jsonString: string): BackupImportResult => {
+      const result = validateAndParseBackupJSON(jsonString);
+      if (!result.success || !result.data) {
+        return result;
+      }
+
+      const { data } = result;
+      setSeedDisabledInStorage();
+      setActiveTimer(null);
+      setIsFocusMinimized(false);
+      setTransientOrbState(null);
+      setCelebrationActive(false);
+
+      setPreferences(data.preferences);
+      setRawSubjects(normalizePersistedSubjects(data.subjects));
+      setDDayProjects(data.ddayProjects);
+      setSessions(data.sessions);
+
+      const nextSubId =
+        data.subjects.find((s) => !s.isArchived)?.id ??
+        data.subjects[0]?.id ??
+        '';
+      setSelectedSubjectIdState(nextSubId);
+
+      const nextDDayId =
+        data.ddayProjects.find((p) => p.status === 'active')?.id ??
+        data.ddayProjects[0]?.id ??
+        '';
+      setActiveDDayId(nextDDayId);
+      setOrbPulseNonce((n) => n + 1);
+
+      return result;
+    },
+    [],
+  );
+
+  const clearDemoData = useCallback(() => {
+    setSeedDisabledInStorage();
+    const filtered = filterOutDemoData({
+      subjects: rawSubjects,
+      ddayProjects,
+      sessions,
+      activeTimer,
+    });
+
+    const removedSessions = sessions.length - filtered.sessions.length;
+    const removedProjects = ddayProjects.length - filtered.ddayProjects.length;
+    const removedSubjects = rawSubjects.length - filtered.subjects.length;
+
+    setSessions(filtered.sessions);
+    setDDayProjects(filtered.ddayProjects);
+    setRawSubjects(filtered.subjects);
+    if (filtered.activeTimer !== activeTimer) {
+      setActiveTimer(filtered.activeTimer);
+    }
+
+    const nextActiveSub =
+      filtered.subjects.find((s) => !s.isArchived)?.id ??
+      filtered.subjects[0]?.id ??
+      '';
+    if (
+      !filtered.subjects.some((s) => s.id === selectedSubjectId)
+    ) {
+      setSelectedSubjectIdState(nextActiveSub);
+    }
+
+    const nextActiveDDay =
+      filtered.ddayProjects.find((p) => p.status === 'active')?.id ??
+      filtered.ddayProjects[0]?.id ??
+      '';
+    if (
+      !filtered.ddayProjects.some((p) => p.id === activeDDayId)
+    ) {
+      setActiveDDayId(nextActiveDDay);
+    }
+
+    setCelebrationActive(false);
+    setTransientOrbState(null);
+    setOrbPulseNonce((n) => n + 1);
+
+    return { removedSessions, removedProjects, removedSubjects };
+  }, [rawSubjects, ddayProjects, sessions, activeTimer, selectedSubjectId, activeDDayId]);
+
+  const factoryResetAllData = useCallback(() => {
+    setSeedDisabledInStorage();
+
+    setActiveTimer(null);
+    setIsFocusMinimized(false);
+    setTransientOrbState(null);
+    setCelebrationActive(false);
+
+    setSessions([]);
+    setDDayProjects([]);
+    setRawSubjects([]);
+    setSelectedSubjectIdState('');
+    setActiveDDayId('');
+    setPreferences((prev) => ({
+      ...DEFAULT_USER_PREFERENCES,
+      atmosphere: prev.atmosphere,
+    }));
+    setActiveTab('hoje');
+    setOrbPulseNonce((n) => n + 1);
+  }, []);
+
   // End post-session celebration badge after 7 seconds
   useEffect(() => {
     if (!celebrationActive) return;
@@ -735,17 +957,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const todayEffectiveSeconds = todayTotals.todayEffectiveSeconds;
   const todayStudiedMinutes = todayTotals.todayTotalMinutes;
   const dailyGoalProgress =
-    todayTotalSeconds / Math.max(1, settings.dailyGoalMinutes * 60);
+    todayTotalSeconds / Math.max(1, preferences.dailyGoalMinutes * 60);
   const isGoalReached = dailyGoalProgress >= 1.0;
 
   const weeklyPulse = useMemo(
     () =>
       computeWeeklyPulseFromSessions(
         sessions,
-        settings.dailyGoalMinutes,
+        preferences.dailyGoalMinutes,
         new Date(),
       ),
-    [sessions, settings.dailyGoalMinutes],
+    [sessions, preferences.dailyGoalMinutes],
   );
 
   const circadianSlots = useMemo(
@@ -799,7 +1021,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const updateTitle = () => {
       document.title = formatLiveTimerTitle(
         activeTimer,
-        activeTimerSubject.name,
+        activeTimerSubject?.name ?? 'Foco',
         Date.now(),
       );
     };
@@ -809,7 +1031,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const id = window.setInterval(updateTitle, 1000);
     return () => window.clearInterval(id);
-  }, [activeTimer, activeTimerSubject.name]);
+  }, [activeTimer, activeTimerSubject?.name]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -841,6 +1063,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteDDayProject,
       toggleArchiveDDayProject,
       criticalDDayAlert,
+      preferences,
+      updatePreferences,
       settings,
       updateSettings,
       isSettingsOpen,
@@ -860,6 +1084,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       registerShieldBreak,
       discardActiveTimer,
       completeActiveTimer,
+      exportBackupJSON,
+      importBackupJSON,
+      clearDemoData,
+      factoryResetAllData,
       todayTotalSeconds,
       todayEffectiveSeconds,
       todayStudiedMinutes,
@@ -900,6 +1128,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteDDayProject,
       toggleArchiveDDayProject,
       criticalDDayAlert,
+      preferences,
+      updatePreferences,
       settings,
       updateSettings,
       isSettingsOpen,
@@ -917,6 +1147,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       registerShieldBreak,
       discardActiveTimer,
       completeActiveTimer,
+      exportBackupJSON,
+      importBackupJSON,
+      clearDemoData,
+      factoryResetAllData,
       todayTotalSeconds,
       todayEffectiveSeconds,
       todayStudiedMinutes,

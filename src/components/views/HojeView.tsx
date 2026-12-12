@@ -46,7 +46,7 @@ export function HojeView() {
     todayStudiedMinutes,
     todayEffectiveSeconds,
     isGoalReached,
-    settings,
+    preferences,
     streakDays,
     weeklyPulse,
     startTimer,
@@ -54,8 +54,14 @@ export function HojeView() {
 
   const [hoveredDayIndex, setHoveredDayIndex] = useState<number | null>(null);
   const [isCustomOpen, setIsCustomOpen] = useState<boolean>(false);
-  const [customMinutes, setCustomMinutes] = useState<number>(45);
+  const [customMinutes, setCustomMinutes] = useState<number>(
+    preferences.defaultFocusMinutes,
+  );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    setCustomMinutes(preferences.defaultFocusMinutes);
+  }, [preferences.defaultFocusMinutes]);
 
   const now = new Date(nowMs);
   const greeting = getGreetingByHour(now.getHours());
@@ -71,11 +77,11 @@ export function HojeView() {
 
   const progress = calculateFocusProgress(
     todayStudiedMinutes,
-    settings.dailyGoalMinutes,
+    preferences.dailyGoalMinutes,
   );
   const momentum = getMomentumLabel(
     todayStudiedMinutes,
-    settings.dailyGoalMinutes,
+    preferences.dailyGoalMinutes,
     streakDays,
   );
 
@@ -120,6 +126,10 @@ export function HojeView() {
   const todayEffectiveMinutes = Math.round(todayEffectiveSeconds / 60);
 
   const handleLaunch = (mode: 'stopwatch' | 'countdown', minutes?: number) => {
+    if (!selectedSubject) {
+      setActiveTab('materias');
+      return;
+    }
     unlockAudioContext();
     startTimer(selectedSubject.id, mode, minutes);
   };
@@ -170,7 +180,7 @@ export function HojeView() {
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                 Meta configurada ·{' '}
                 <span className="font-display-tabular font-semibold text-[var(--text-primary)]">
-                  {formatMinutesToClock(settings.dailyGoalMinutes)}
+                  {formatMinutesToClock(preferences.dailyGoalMinutes)}
                 </span>{' '}
                 por dia
               </p>
@@ -277,7 +287,7 @@ export function HojeView() {
                   {formatMinutesToClock(todayStudiedMinutes)}
                 </span>
                 <span className="font-display-tabular text-xs text-[var(--text-secondary)] mt-1.5">
-                  / {formatMinutesToClock(settings.dailyGoalMinutes)}
+                  / {formatMinutesToClock(preferences.dailyGoalMinutes)}
                 </span>
               </div>
             </div>
@@ -476,56 +486,80 @@ export function HojeView() {
           </div>
 
           {/* Synced Active Subject Selector Strip */}
-          <div
-            className="mt-4 flex flex-wrap gap-2"
-            role="radiogroup"
-            aria-label="Selecionar matéria para foco"
-          >
-            {activeSubjects.map((subject) => {
-              const isSelected = subject.id === selectedSubjectId;
-              return (
-                <motion.button
-                  key={subject.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={() => setSelectedSubjectId(subject.id)}
-                  className={`min-h-[44px] px-3.5 py-2 rounded-[16px] border text-sm font-medium flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-                    isSelected
-                      ? 'bento-subcard border-[var(--accent-primary)] text-[var(--text-primary)]'
-                      : 'bg-transparent border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-specular)]'
-                  }`}
-                  style={
-                    isSelected
-                      ? { boxShadow: '0 0 0 1px var(--accent-primary-soft)' }
-                      : undefined
-                  }
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: subject.color,
-                      boxShadow: isSelected
-                        ? `0 0 8px ${subject.color}`
-                        : undefined,
-                    }}
-                    aria-hidden="true"
-                  />
-                  <span>{subject.name}</span>
-                  {isSelected && (
-                    <Check className="w-3.5 h-3.5 text-[var(--accent-lime-text)] shrink-0" />
-                  )}
-                </motion.button>
-              );
-            })}
-          </div>
+          {activeSubjects.length === 0 ? (
+            <div className="mt-4 bento-subcard p-4 rounded-[20px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold text-[var(--text-primary)]">
+                  Nenhuma matéria ativa no cockpit
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                  Crie sua primeira disciplina em Matérias para liberar o cronômetro e o cálculo de qualidade.
+                </p>
+              </div>
+              <TactileButton
+                onClick={() => setActiveTab('materias')}
+                className="px-4 rounded-[14px] text-xs font-semibold shrink-0"
+                style={{
+                  background: 'var(--accent-gradient)',
+                  color: 'var(--accent-primary-contrast)',
+                }}
+              >
+                Criar Matéria
+              </TactileButton>
+            </div>
+          ) : (
+            <div
+              className="mt-4 flex flex-wrap gap-2"
+              role="radiogroup"
+              aria-label="Selecionar matéria para foco"
+            >
+              {activeSubjects.map((subject) => {
+                const isSelected = subject.id === selectedSubjectId;
+                return (
+                  <motion.button
+                    key={subject.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => setSelectedSubjectId(subject.id)}
+                    className={`min-h-[44px] px-3.5 py-2 rounded-[16px] border text-sm font-medium flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                      isSelected
+                        ? 'bento-subcard border-[var(--accent-primary)] text-[var(--text-primary)]'
+                        : 'bg-transparent border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-specular)]'
+                    }`}
+                    style={
+                      isSelected
+                        ? { boxShadow: '0 0 0 1px var(--accent-primary-soft)' }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: subject.color,
+                        boxShadow: isSelected
+                          ? `0 0 8px ${subject.color}`
+                          : undefined,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span>{subject.name}</span>
+                    {isSelected && (
+                      <Check className="w-3.5 h-3.5 text-[var(--accent-lime-text)] shrink-0" />
+                    )}
+                  </motion.button>
+                );
+              })}
+            </div>
+          )}
 
           {/* 4 Tactile Quick-Launch Buttons */}
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
             <TactileButton
               onClick={() => handleLaunch('stopwatch', 0)}
-              className="bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 hover:border-[var(--border-specular)]"
+              disabled={!selectedSubject}
+              className="bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 hover:border-[var(--border-specular)] disabled:opacity-50"
             >
               <div className="flex items-center justify-between w-full">
                 <span
@@ -552,8 +586,11 @@ export function HojeView() {
             </TactileButton>
 
             <TactileButton
-              onClick={() => handleLaunch('countdown', 30)}
-              className="bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 hover:border-[var(--border-specular)]"
+              onClick={() =>
+                handleLaunch('countdown', preferences.defaultFocusMinutes)
+              }
+              disabled={!selectedSubject}
+              className="bento-subcard bento-card-glow p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 hover:border-[var(--border-specular)] disabled:opacity-50"
             >
               <div className="flex items-center justify-between w-full">
                 <span
@@ -565,47 +602,58 @@ export function HojeView() {
                 >
                   <Timer className="w-4 h-4 shrink-0" />
                 </span>
-                <span className="font-display-tabular text-xs font-semibold text-[var(--text-secondary)]">
-                  30:00
+                <span className="font-display-tabular text-xs font-semibold text-[var(--accent-primary)]">
+                  {String(preferences.defaultFocusMinutes).padStart(2, '0')}:00 · Padrão
                 </span>
               </div>
               <div>
                 <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                  Timer 30 min
+                  Bloco {preferences.defaultFocusMinutes} min
                 </div>
                 <div className="text-xs text-[var(--text-secondary)] mt-0.5 leading-snug">
-                  Revisão + Overtime
+                  {preferences.autoOvertimeEnabled
+                    ? 'Foco padrão + Overtime'
+                    : 'Foco padrão sem Overtime'}
                 </div>
               </div>
             </TactileButton>
 
-            <TactileButton
-              onClick={() => handleLaunch('countdown', 50)}
-              className="bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 hover:border-[var(--border-specular)]"
-            >
-              <div className="flex items-center justify-between w-full">
-                <span
-                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
-                  style={{
-                    background: 'var(--accent-primary-soft)',
-                    color: 'var(--accent-primary)',
-                  }}
+            {(() => {
+              const altMinutes =
+                preferences.defaultFocusMinutes === 30 ? 50 : 30;
+              return (
+                <TactileButton
+                  onClick={() => handleLaunch('countdown', altMinutes)}
+                  disabled={!selectedSubject}
+                  className="bento-subcard p-4 rounded-[20px] text-left flex flex-col justify-between gap-3 hover:border-[var(--border-specular)] disabled:opacity-50"
                 >
-                  <Clock className="w-4 h-4 shrink-0" />
-                </span>
-                <span className="font-display-tabular text-xs font-semibold text-[var(--text-secondary)]">
-                  50:00
-                </span>
-              </div>
-              <div>
-                <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                  Bloco 50 min
-                </div>
-                <div className="text-xs text-[var(--text-secondary)] mt-0.5 leading-snug">
-                  Deep Work + Overtime
-                </div>
-              </div>
-            </TactileButton>
+                  <div className="flex items-center justify-between w-full">
+                    <span
+                      className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                      style={{
+                        background: 'var(--accent-primary-soft)',
+                        color: 'var(--accent-primary)',
+                      }}
+                    >
+                      <Clock className="w-4 h-4 shrink-0" />
+                    </span>
+                    <span className="font-display-tabular text-xs font-semibold text-[var(--text-secondary)]">
+                      {String(altMinutes).padStart(2, '0')}:00
+                    </span>
+                  </div>
+                  <div>
+                    <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                      {altMinutes === 50 ? 'Bloco 50 min' : 'Timer 30 min'}
+                    </div>
+                    <div className="text-xs text-[var(--text-secondary)] mt-0.5 leading-snug">
+                      {altMinutes === 50
+                        ? 'Deep Work estendido'
+                        : 'Revisão tática rápida'}
+                    </div>
+                  </div>
+                </TactileButton>
+              );
+            })()}
 
             <TactileButton
               onClick={() => setIsCustomOpen((prev) => !prev)}

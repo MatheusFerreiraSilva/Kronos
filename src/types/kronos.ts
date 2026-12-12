@@ -185,6 +185,18 @@ export interface UserSettings {
   hapticEnabled: boolean;
 }
 
+export interface UserPreferences {
+  atmosphere: AtmosphereId;
+  dailyGoalMinutes: number; // default: 240 (4h)
+  defaultFocusMinutes: number; // default: 50 (presets: 25, 30, 50, 60)
+  autoOvertimeEnabled: boolean; // default: true
+  overtimeHeartbeatMinutes: number; // default: 30 (15 | 30 | 45 | 0)
+  orbShieldEnabled: boolean; // default: true
+  soundEnabled: boolean; // default: true
+  defaultSleepHours: number; // default: 8
+  hapticEnabled?: boolean;
+}
+
 export interface FocusPreviewSession {
   mode: FocusLaunchMode;
   modeLabel: string;

@@ -27,7 +27,6 @@ import { TactileButton } from './MotionPrimitives';
 import { OrbMascot } from './OrbMascot';
 import { SessionCompleteModal } from './SessionCompleteModal';
 
-const OVERTIME_HEARTBEAT_SECONDS = 1800; // 30 minutes
 const HEARTBEAT_AUTOPAUSE_MS = 300_000; // 5 minutes without acknowledgment
 const GRACE_WINDOW_SECONDS = 45;
 
@@ -50,7 +49,7 @@ export function FocusModeView() {
     activeTimerSubject,
     isFocusMinimized,
     setIsFocusMinimized,
-    settings,
+    preferences,
     pauseTimer,
     resumeTimer,
     triggerOvertimeHeartbeat,
@@ -61,6 +60,24 @@ export function FocusModeView() {
     completeActiveTimer,
     setTransientOrbState,
   } = useApp();
+
+  const resolvedSubject = activeTimerSubject ?? {
+    id: activeTimer?.subjectId ?? 'focus',
+    name: 'Disciplina em Foco',
+    shortCode: 'FOC',
+    color: 'var(--accent-primary)',
+    priority: 'Média' as const,
+    defaultPriority: 'medium' as const,
+    weeklyMinutes: 0,
+    targetSharePercent: 0,
+    consistencyPercent: 100,
+    sessionsCount: 0,
+  };
+  const heartbeatSeconds =
+    preferences.overtimeHeartbeatMinutes > 0
+      ? preferences.overtimeHeartbeatMinutes * 60
+      : 0;
+  const hapticEnabled = preferences.hapticEnabled ?? true;
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [oledPure, setOledPure] = useState<boolean>(false);
@@ -129,46 +146,65 @@ export function FocusModeView() {
       !completedAlertFiredRef.current
     ) {
       completedAlertFiredRef.current = true;
-      playTimerCompleteChime(settings.soundEnabled);
-      triggerHapticPattern(settings.hapticEnabled, [200, 100, 200]);
+      playTimerCompleteChime(preferences.soundEnabled);
+      triggerHapticPattern(hapticEnabled, [200, 100, 200]);
+
+      if (!preferences.autoOvertimeEnabled) {
+        pauseTimer({
+          countPause: false,
+          capAtSeconds: activeTimer.targetSeconds,
+        });
+        return;
+      }
     }
 
-    // 2. Trigger 30-min Overtime Heartbeat safety check
+    // 2. Trigger Overtime Heartbeat safety check when configured (> 0)
     if (
+      preferences.autoOvertimeEnabled &&
+      heartbeatSeconds > 0 &&
       decomposed.isOvertime &&
-      decomposed.overtimeSeconds >= OVERTIME_HEARTBEAT_SECONDS &&
+      decomposed.overtimeSeconds >= heartbeatSeconds &&
       !activeTimer.overtimeAlertAcknowledged &&
       !heartbeatAlertFiredRef.current
     ) {
       heartbeatAlertFiredRef.current = true;
       triggerOvertimeHeartbeat();
-      playHeartbeatChime(settings.soundEnabled);
-      triggerHapticPattern(settings.hapticEnabled, [150, 80, 150]);
+      playHeartbeatChime(preferences.soundEnabled);
+      triggerHapticPattern(hapticEnabled, [150, 80, 150]);
     }
 
     // 3. Auto-pause if heartbeat is unacknowledged after 5 minutes
     if (
+      heartbeatSeconds > 0 &&
       activeTimer.overtimeAlertStartedAt !== null &&
       !activeTimer.overtimeAlertAcknowledged &&
       nowMs - activeTimer.overtimeAlertStartedAt >= HEARTBEAT_AUTOPAUSE_MS
     ) {
       pauseTimer({
         countPause: false,
-        capAtSeconds: activeTimer.targetSeconds + OVERTIME_HEARTBEAT_SECONDS,
+        capAtSeconds: activeTimer.targetSeconds + heartbeatSeconds,
       });
     }
   }, [
     activeTimer,
     nowMs,
-    settings.soundEnabled,
-    settings.hapticEnabled,
+    preferences.soundEnabled,
+    preferences.autoOvertimeEnabled,
+    heartbeatSeconds,
+    hapticEnabled,
     triggerOvertimeHeartbeat,
     pauseTimer,
   ]);
 
-  // ORB Behavioral Shield (45-second grace window on tab/app exit)
+  // ORB Behavioral Shield (45-second grace window on tab/app exit, controlled by preferences.orbShieldEnabled)
   useEffect(() => {
-    if (!activeTimer || activeTimer.pausedAt !== null) return;
+    if (
+      !activeTimer ||
+      activeTimer.pausedAt !== null ||
+      !preferences.orbShieldEnabled
+    ) {
+      return;
+    }
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -201,7 +237,7 @@ export function FocusModeView() {
           });
         } else {
           registerShieldBreak();
-          playShieldWarningChime(settings.soundEnabled);
+          playShieldWarningChime(preferences.soundEnabled);
           setTransientOrbState('shield_broken');
           setShieldBanner({
             tone: 'warn',
@@ -225,7 +261,8 @@ export function FocusModeView() {
   }, [
     activeTimer?.id,
     activeTimer?.pausedAt,
-    settings.soundEnabled,
+    preferences.orbShieldEnabled,
+    preferences.soundEnabled,
     registerQuickLookup,
     registerShieldBreak,
     setTransientOrbState,
@@ -303,8 +340,8 @@ export function FocusModeView() {
           <span
             className="w-2.5 h-2.5 rounded-full shrink-0"
             style={{
-              backgroundColor: activeTimerSubject.color,
-              boxShadow: `0 0 8px ${activeTimerSubject.color}`,
+              backgroundColor: resolvedSubject.color,
+              boxShadow: `0 0 8px ${resolvedSubject.color}`,
             }}
             aria-hidden="true"
           />
@@ -314,7 +351,7 @@ export function FocusModeView() {
             </div>
             <div className="text-[10px] text-[var(--text-secondary)] truncate max-w-[110px] mt-0.5">
               {decomposed.isOvertime ? 'Overtime · ' : ''}
-              {activeTimerSubject.name}
+              {resolvedSubject.name}
             </div>
           </div>
 
@@ -349,7 +386,7 @@ export function FocusModeView() {
         <SessionCompleteModal
           isOpen={isFinishModalOpen}
           timer={activeTimer}
-          subject={activeTimerSubject}
+          subject={resolvedSubject}
           initialTotalSeconds={finishSnapshotSeconds}
           onSave={(sec, focus) => {
             completeActiveTimer(sec, focus);
@@ -386,13 +423,13 @@ export function FocusModeView() {
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
               style={{
-                backgroundColor: activeTimerSubject.color,
-                boxShadow: `0 0 10px ${activeTimerSubject.color}`,
+                backgroundColor: resolvedSubject.color,
+                boxShadow: `0 0 10px ${resolvedSubject.color}`,
               }}
               aria-hidden="true"
             />
             <span className="font-display text-sm font-semibold text-[var(--text-primary)] truncate max-w-[170px] sm:max-w-xs">
-              {activeTimerSubject.name}
+              {resolvedSubject.name}
             </span>
             <span className="text-xs text-[var(--text-secondary)] shrink-0">
               ·{' '}
@@ -467,7 +504,7 @@ export function FocusModeView() {
               >
                 <div className="text-xs sm:text-sm text-[var(--text-primary)] leading-snug">
                   <strong className="font-semibold">
-                    Você está há 30 min em Tempo Adicional.
+                    Você está há {preferences.overtimeHeartbeatMinutes} min em Tempo Adicional.
                   </strong>{' '}
                   Ainda está estudando? (Pausa automática em 5 min sem resposta)
                 </div>
@@ -610,7 +647,9 @@ export function FocusModeView() {
                   {activeTimer.pauseCount > 0
                     ? `${activeTimer.pauseCount} pausa(s) · `
                     : ''}
-                  Escudo ORB ativo
+                  {preferences.orbShieldEnabled
+                    ? 'Escudo ORB ativo'
+                    : 'Escudo ORB pausado'}
                 </div>
               )}
             </div>
@@ -657,7 +696,7 @@ export function FocusModeView() {
       <SessionCompleteModal
         isOpen={isFinishModalOpen}
         timer={activeTimer}
-        subject={activeTimerSubject}
+        subject={resolvedSubject}
         initialTotalSeconds={finishSnapshotSeconds}
         onSave={(sec, focus) => {
           completeActiveTimer(sec, focus);

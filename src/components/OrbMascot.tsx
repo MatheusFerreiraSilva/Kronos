@@ -107,19 +107,21 @@ export function OrbMascot({
   const directiveText =
     directiveOverride ??
     (() => {
+      const subjectLabel = selectedSubject?.name ?? 'Crie sua primeira matéria';
+      const activeTimerLabel = activeTimerSubject?.name ?? subjectLabel;
       switch (resolvedState) {
         case 'goal_completed':
           return isGoalReached
             ? 'Meta diária concluída com precisão'
-            : `Bloco registrado · ${selectedSubject.name}`;
+            : `Bloco registrado · ${subjectLabel}`;
         case 'focus':
-          return `Em imersão: ${activeTimer ? activeTimerSubject.name : selectedSubject.name}`;
+          return `Em imersão: ${activeTimer ? activeTimerLabel : subjectLabel}`;
         case 'grace_period':
           return 'Consulta externa ativa · retorne em até 45s';
         case 'shield_broken':
           return 'Saída > 45s detectada · foco calibrado';
         case 'overtime_checkin':
-          return '30 min em Overtime · confirme continuidade';
+          return 'Overtime prolongado · confirme continuidade';
         case 'dday_alert':
           return criticalDDayAlert
             ? `${criticalDDayAlert.subjectName} (-${formatHoursDecimal(criticalDDayAlert.deficitHours)}) · ${criticalDDayAlert.projectTitle}`
@@ -127,7 +129,9 @@ export function OrbMascot({
               ? `${activeDDayComputed.project.title} exige prioridade hoje`
               : 'Projeto Dia D exige prioridade hoje';
         default:
-          return `Disciplina em foco: ${selectedSubject.name}`;
+          return selectedSubject
+            ? `Disciplina em foco: ${selectedSubject.name}`
+            : 'Adicione uma matéria para iniciar o foco';
       }
     })();
 

@@ -63,6 +63,7 @@ export function DiaDView() {
     toggleArchiveDDayProject,
     subjects,
     activeSubjects,
+    preferences,
     startQuickSubjectSession,
   } = useApp();
 
@@ -1030,6 +1031,7 @@ export function DiaDView() {
         initialProject={modalMode === 'edit' ? activeProject : null}
         activeSubjects={activeSubjects}
         allSubjects={subjects}
+        defaultSleepHours={preferences.defaultSleepHours}
         onClose={() => setModalMode(null)}
         onSave={(payload) => {
           if (modalMode === 'edit' && activeProject) {
@@ -1067,6 +1069,7 @@ function DDayFormModal({
   initialProject,
   activeSubjects,
   allSubjects,
+  defaultSleepHours,
   onClose,
   onSave,
 }: {
@@ -1074,6 +1077,7 @@ function DDayFormModal({
   initialProject: DDayProject | null;
   activeSubjects: Subject[];
   allSubjects: Subject[];
+  defaultSleepHours: number;
   onClose: () => void;
   onSave: (payload: {
     title: string;
@@ -1091,7 +1095,7 @@ function DDayFormModal({
   const [subtitle, setSubtitle] = useState('');
   const [examDate, setExamDate] = useState(todayIso);
   const [examTime, setExamTime] = useState('08:00');
-  const [dailySleepHours, setDailySleepHours] = useState(8);
+  const [dailySleepHours, setDailySleepHours] = useState(defaultSleepHours);
   const [allocations, setAllocations] = useState<DDaySubjectAllocation[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -1128,10 +1132,10 @@ function DDayFormModal({
       setSubtitle('');
       setExamDate(dateStr);
       setExamTime(timeStr);
-      setDailySleepHours(8);
+      setDailySleepHours(defaultSleepHours);
       const previewTime = computeDDayTimeTelemetry(
         `${dateStr}T${timeStr}:00`,
-        8,
+        defaultSleepHours,
         Date.now(),
       );
       const defaults = activeSubjects.slice(0, 3).map((s) => ({
@@ -1143,7 +1147,7 @@ function DDayFormModal({
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, initialProject]);
+  }, [mode, initialProject, defaultSleepHours]);
 
   const examDateTimeIso = `${examDate}T${examTime || '08:00'}:00`;
   const previewTelemetry = useMemo(
