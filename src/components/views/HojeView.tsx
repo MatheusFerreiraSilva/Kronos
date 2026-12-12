@@ -28,6 +28,7 @@ import {
   bentoContainerVariants,
   TactileButton,
 } from '../MotionPrimitives';
+import { BrandLogo } from '../BrandLogo';
 import { OrbMascot } from '../OrbMascot';
 
 const LAUNCH_MODES: {
@@ -65,6 +66,9 @@ export function HojeView() {
     activeExam,
     setActiveTab,
     todayStudiedMinutes,
+    isGoalReached,
+    isGoalSimulationActive,
+    toggleGoalSimulation,
     settings,
     streakDays,
     weeklyPulse,
@@ -268,6 +272,50 @@ export function HojeView() {
                 {momentum.summary}. Mantenha blocos de 30 a 50 minutos sem
                 troca de contexto.
               </p>
+
+              <div className="pt-1 flex flex-wrap items-center justify-between gap-2.5">
+                <AnimatePresence mode="wait">
+                  {isGoalReached ? (
+                    <motion.div
+                      key="goal-badge"
+                      initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                      transition={{
+                        type: 'spring',
+                        stiffness: 420,
+                        damping: 24,
+                      }}
+                      className="inline-flex items-center gap-2.5 pr-3 pl-1.5 py-1 rounded-xl border border-[var(--accent-lime-text)] bg-[var(--accent-lime-soft)]"
+                    >
+                      <BrandLogo variant="lime" size="sm" />
+                      <span className="text-xs font-semibold text-[var(--accent-lime-text)] whitespace-nowrap">
+                        Meta Diária Concluída
+                      </span>
+                    </motion.div>
+                  ) : (
+                    <motion.span
+                      key="goal-pending"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      className="text-[11px] text-[var(--text-secondary)]"
+                    >
+                      Selo Lima desbloqueia ao atingir 100%
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+
+                <button
+                  type="button"
+                  onClick={toggleGoalSimulation}
+                  className="min-h-[44px] px-3 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--text-secondary)] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-blue)]"
+                >
+                  {isGoalSimulationActive
+                    ? 'Restaurar ritmo'
+                    : 'Testar Meta 100%'}
+                </button>
+              </div>
             </div>
           </div>
         </BentoCard>
@@ -466,7 +514,7 @@ export function HojeView() {
                       {focusPreview.modeLabel} · {selectedSubject.name}
                     </div>
                     <div className="text-xs text-[var(--text-secondary)]">
-                      {focusPreview.startedLabel} · cronômetro completo na Etapa 2
+                      {focusPreview.startedLabel} · telemetria sincronizada
                     </div>
                   </div>
                 </div>

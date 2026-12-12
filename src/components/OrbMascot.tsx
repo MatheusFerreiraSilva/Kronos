@@ -6,33 +6,53 @@ interface OrbMascotProps {
 }
 
 export function OrbMascot({ compact = false }: OrbMascotProps) {
-  const { focusPreview, selectedSubject } = useApp();
+  const { focusPreview, selectedSubject, isGoalReached, orbPulseNonce } =
+    useApp();
 
-  const statusText = focusPreview
-    ? `ORB • ${focusPreview.modeLabel}`
-    : 'ORB • Pronto';
+  const statusText = isGoalReached
+    ? 'ORB • Meta 100%'
+    : focusPreview
+      ? `ORB • ${focusPreview.modeLabel}`
+      : 'ORB • Pronto';
 
-  const eyeColor = focusPreview ? 'var(--accent-coral)' : 'var(--accent-lime)';
+  const eyeColor = isGoalReached
+    ? 'var(--accent-lime)'
+    : focusPreview
+      ? 'var(--accent-coral)'
+      : 'var(--accent-lime)';
 
   if (compact) {
     return (
-      <div
+      <motion.div
+        key={`compact-pulse-${orbPulseNonce}`}
+        initial={orbPulseNonce > 0 ? { scale: 0.94 } : false}
+        animate={{ scale: 1 }}
+        transition={{ type: 'spring', stiffness: 440, damping: 24 }}
         className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
         aria-label={statusText}
       >
         <OrbCapsuleSvg size="sm" eyeColor={eyeColor} />
         <span className="text-xs font-medium text-[var(--text-primary)] whitespace-nowrap">
-          {focusPreview ? 'ORB • Modo Foco' : 'ORB • Pronto'}
+          {isGoalReached
+            ? 'ORB • 100%'
+            : focusPreview
+              ? 'ORB • Modo Foco'
+              : 'ORB • Pronto'}
         </span>
-      </div>
+      </motion.div>
     );
   }
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: -4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+      key={`desktop-pulse-${orbPulseNonce}`}
+      initial={orbPulseNonce > 0 ? { scale: 0.95 } : { opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={
+        orbPulseNonce > 0
+          ? { type: 'spring', stiffness: 440, damping: 22 }
+          : { duration: 0.25, ease: [0.22, 1, 0.36, 1] }
+      }
       className="flex items-center gap-3.5 px-4 py-2.5 rounded-[18px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0"
     >
       <OrbCapsuleSvg size="md" eyeColor={eyeColor} />
@@ -43,9 +63,11 @@ export function OrbMascot({ compact = false }: OrbMascotProps) {
           </span>
         </div>
         <p className="text-xs text-[var(--text-secondary)] truncate max-w-[220px]">
-          {focusPreview
-            ? `${selectedSubject.name} em preparação`
-            : `Disciplina em foco: ${selectedSubject.name}`}
+          {isGoalReached
+            ? 'Meta diária concluída com precisão'
+            : focusPreview
+              ? `${selectedSubject.name} em preparação`
+              : `Disciplina em foco: ${selectedSubject.name}`}
         </p>
       </div>
     </motion.div>
@@ -86,14 +108,7 @@ function OrbCapsuleSvg({
           stroke="var(--border-subtle)"
           strokeWidth="1.5"
         />
-        <rect
-          x="5"
-          y="5"
-          width="34"
-          height="18"
-          rx="9"
-          fill="#09090B"
-        />
+        <rect x="5" y="5" width="34" height="18" rx="9" fill="#09090B" />
         <motion.rect
           x="14"
           y="10.5"

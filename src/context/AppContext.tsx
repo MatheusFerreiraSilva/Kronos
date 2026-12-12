@@ -28,7 +28,11 @@ import {
   INITIAL_TODAY_STUDIED_MINUTES,
   INITIAL_WEEKLY_PULSE,
 } from '../data/seedData';
-import { deriveShortCode } from '../utils/telemetry';
+import {
+  deriveShortCode,
+  formatDynamicTitle,
+  getThemeMetaColor,
+} from '../utils/telemetry';
 
 interface AddSubjectPayload {
   name: string;
@@ -65,6 +69,11 @@ interface AppContextValue {
   isSettingsOpen: boolean;
   setIsSettingsOpen: (open: boolean) => void;
   todayStudiedMinutes: number;
+  isGoalReached: boolean;
+  isGoalSimulationActive: boolean;
+  toggleGoalSimulation: () => void;
+  orbPulseNonce: number;
+  triggerOrbPulse: () => void;
   streakDays: number;
   weeklyPulse: WeeklyPulseDay[];
   circadianSlots: CircadianSlot[];
@@ -91,8 +100,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [focusPreview, setFocusPreview] = useState<FocusPreviewSession | null>(
     null,
   );
+  const [isGoalSimulationActive, setIsGoalSimulationActive] =
+    useState<boolean>(false);
+  const [orbPulseNonce, setOrbPulseNonce] = useState<number>(0);
 
-  // Sync `.light` class on root <html> for Obsidian Dark (default) vs Alabaster Light
+  // Sync `.light` class on root <html> + dynamic browser <meta name="theme-color">
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'light') {
@@ -102,10 +114,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
       root.classList.remove('light');
       root.classList.add('dark');
     }
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', getThemeMetaColor(theme));
+    }
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const toggleGoalSimulation = useCallback(() => {
+    setIsGoalSimulationActive((prev) => !prev);
+  }, []);
+
+  const triggerOrbPulse = useCallback(() => {
+    setOrbPulseNonce((prev) => prev + 1);
   }, []);
 
   const setSelectedSubjectId = useCallback((id: string) => {
@@ -215,6 +240,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }));
   }, [settings.dailyGoalMinutes]);
 
+  const todayStudiedMinutes = isGoalSimulationActive
+    ? Math.max(INITIAL_TODAY_STUDIED_MINUTES, settings.dailyGoalMinutes)
+    : INITIAL_TODAY_STUDIED_MINUTES;
+
+  const isGoalReached = todayStudiedMinutes >= settings.dailyGoalMinutes;
+
+  // Dynamic document.title sync with focus session / cockpit state
+  useEffect(() => {
+    document.title = formatDynamicTitle(focusPreview, selectedSubject.name);
+  }, [focusPreview, selectedSubject.name]);
+
   const value = useMemo<AppContextValue>(
     () => ({
       activeTab,
@@ -237,7 +273,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateSettings,
       isSettingsOpen,
       setIsSettingsOpen,
-      todayStudiedMinutes: INITIAL_TODAY_STUDIED_MINUTES,
+      todayStudiedMinutes,
+      isGoalReached,
+      isGoalSimulationActive,
+      toggleGoalSimulation,
+      orbPulseNonce,
+      triggerOrbPulse,
       streakDays: INITIAL_STREAK_DAYS,
       weeklyPulse,
       circadianSlots: INITIAL_CIRCADIAN_SLOTS,
@@ -261,6 +302,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       settings,
       updateSettings,
       isSettingsOpen,
+      todayStudiedMinutes,
+      isGoalReached,
+      isGoalSimulationActive,
+      toggleGoalSimulation,
+      orbPulseNonce,
+      triggerOrbPulse,
       weeklyPulse,
       focusPreview,
       launchFocusPreview,

@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "KRONOS — Telemetria de Estudos",
+  "short_name": "KRONOS",
+  "description": "Cockpit individual de telemetria e organização de estudos de alta precisão.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0D0D0F",
+  "theme_color": "#0D0D0F",
+  "icons": [
+    {
+      "src": "/brand/kronos-icon-pwa.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/kronos-icon-pwa.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/kronos-icon-pwa.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

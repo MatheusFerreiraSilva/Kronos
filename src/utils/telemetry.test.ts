@@ -6,9 +6,12 @@ import {
   computeDonutSegments,
   deriveShortCode,
   formatCountdownTag,
+  formatDynamicTitle,
   formatMinutesToClock,
   getDaysRemaining,
   getMomentumLabel,
+  getThemeMetaColor,
+  resolveBrandAsset,
   sortAllocationsByPriority,
   validateNewExamInput,
   validateNewSubjectInput,
@@ -121,4 +124,45 @@ test('subject and exam validators reject invalid or duplicate inputs', () => {
   assert.equal(validateNewExamInput('AB', '2026-12-20', '2026-12-11').valid, false);
   assert.equal(validateNewExamInput('Simulado ENARE', '2026-12-01', '2026-12-11').valid, false);
   assert.equal(validateNewExamInput('Simulado ENARE', '2026-12-20', '2026-12-11').valid, true);
+});
+
+test('resolveBrandAsset selects dark, light, lime, split, and pwa assets accurately', () => {
+  assert.equal(
+    resolveBrandAsset('auto', 'dark', false).src,
+    '/brand/kronos-logo-dark.png',
+  );
+  assert.equal(
+    resolveBrandAsset('auto', 'light', false).src,
+    '/brand/kronos-logo-light.png',
+  );
+  assert.equal(
+    resolveBrandAsset('auto', 'dark', true).src,
+    '/brand/kronos-logo-lime.png',
+  );
+  assert.equal(
+    resolveBrandAsset('auto', 'light', true).src,
+    '/brand/kronos-logo-lime.png',
+  );
+  assert.equal(
+    resolveBrandAsset('split', 'dark', false).src,
+    '/brand/kronos-logo-split.png',
+  );
+  assert.equal(
+    resolveBrandAsset('pwa', 'dark', false).src,
+    '/brand/kronos-icon-pwa.png',
+  );
+});
+
+test('getThemeMetaColor and formatDynamicTitle sync browser chrome cleanly', () => {
+  assert.equal(getThemeMetaColor('dark'), '#0D0D0F');
+  assert.equal(getThemeMetaColor('light'), '#F4F5F7');
+  assert.equal(formatDynamicTitle(null, 'Farmacologia'), 'KRONOS • Cockpit');
+  assert.equal(
+    formatDynamicTitle({ durationMinutes: 30, modeLabel: 'Timer 30 min' }, 'Farmacologia'),
+    '⏱ 30:00 • Farmacologia — KRONOS',
+  );
+  assert.equal(
+    formatDynamicTitle({ durationMinutes: null, modeLabel: 'Cronômetro Livre' }, 'Semiologia'),
+    '⏱ Livre • Semiologia — KRONOS',
+  );
 });

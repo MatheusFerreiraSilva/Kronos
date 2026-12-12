@@ -271,3 +271,63 @@ export function getGreetingByHour(hour: number): string {
   if (hour >= 12 && hour < 18) return 'Boa tarde';
   return 'Boa noite';
 }
+
+export type BrandAssetVariant =
+  | 'auto'
+  | 'dark'
+  | 'light'
+  | 'lime'
+  | 'split'
+  | 'pwa';
+
+export type ResolvedBrandKey = 'dark' | 'light' | 'lime' | 'split' | 'pwa';
+
+const BRAND_ASSET_PATHS: Record<ResolvedBrandKey, string> = {
+  dark: '/brand/kronos-logo-dark.png',
+  light: '/brand/kronos-logo-light.png',
+  lime: '/brand/kronos-logo-lime.png',
+  split: '/brand/kronos-logo-split.png',
+  pwa: '/brand/kronos-icon-pwa.png',
+};
+
+export function resolveBrandAsset(
+  variant: BrandAssetVariant,
+  theme: 'dark' | 'light',
+  isGoalReached: boolean,
+): { key: ResolvedBrandKey; src: string; isDarkBackdrop: boolean } {
+  let key: ResolvedBrandKey;
+  if (variant === 'auto') {
+    if (isGoalReached) {
+      key = 'lime';
+    } else {
+      key = theme === 'light' ? 'light' : 'dark';
+    }
+  } else {
+    key = variant;
+  }
+
+  return {
+    key,
+    src: BRAND_ASSET_PATHS[key],
+    isDarkBackdrop: key !== 'light',
+  };
+}
+
+export function getThemeMetaColor(theme: 'dark' | 'light'): string {
+  return theme === 'light' ? '#F4F5F7' : '#0D0D0F';
+}
+
+export function formatDynamicTitle(
+  focusPreview: { durationMinutes: number | null; modeLabel: string } | null,
+  subjectName: string,
+): string {
+  if (!focusPreview) {
+    return 'KRONOS • Cockpit';
+  }
+  const clockTag =
+    focusPreview.durationMinutes !== null
+      ? `${String(focusPreview.durationMinutes).padStart(2, '0')}:00`
+      : 'Livre';
+  return `⏱ ${clockTag} • ${subjectName} — KRONOS`;
+}
+

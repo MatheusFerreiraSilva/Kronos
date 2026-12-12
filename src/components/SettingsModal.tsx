@@ -1,8 +1,20 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Minus, Plus, Volume2, VolumeX, Vibrate, X } from 'lucide-react';
-import { useEffect } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  Minus,
+  Plus,
+  Share,
+  Volume2,
+  VolumeX,
+  Vibrate,
+  X,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import { formatMinutesToClock } from '../utils/telemetry';
+import { BrandLogo } from './BrandLogo';
 import { TactileButton } from './MotionPrimitives';
 import { ThemeIconAnimated } from './NavigationShell';
 
@@ -17,6 +29,8 @@ export function SettingsModal() {
     settings,
     updateSettings,
   } = useApp();
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
 
   useEffect(() => {
     if (!isSettingsOpen) return;
@@ -35,20 +49,22 @@ export function SettingsModal() {
   return (
     <AnimatePresence>
       {isSettingsOpen && (
-        <div
+        <motion.div
+          key="settings-dialog-root"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="settings-title"
         >
           {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
+          <div
             onClick={() => setIsSettingsOpen(false)}
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/70"
+            aria-hidden="true"
           />
 
           {/* Modal / Sheet Surface */}
@@ -82,6 +98,97 @@ export function SettingsModal() {
             </div>
 
             <div className="mt-5 space-y-6">
+              {/* Brand Identity Split Duotone & PWA Install Bento Card */}
+              <div className="kronos-subcard p-4 space-y-3.5">
+                <div className="flex items-start gap-4">
+                  <BrandLogo variant="split" size="lg" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold tracking-[0.12em] text-[var(--text-primary)]">
+                        KRONOS PWA
+                      </h3>
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Identidade & App Nativo
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                      Cockpit individual de alta precisão, sem rede social e sem
+                      bloqueios invasivos. Instale para abrir em tela cheia.
+                    </p>
+                  </div>
+                </div>
+
+                {isInstalled ? (
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--accent-lime-text)] pt-1">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>Aplicativo instalado em modo standalone</span>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 pt-1">
+                    <TactileButton
+                      onClick={async () => {
+                        if (isInstallable) {
+                          const ok = await install();
+                          if (!ok) setShowInstallGuide(true);
+                        } else {
+                          setShowInstallGuide((prev) => !prev);
+                        }
+                      }}
+                      className="w-full px-4 rounded-[14px] bg-[var(--accent-lime)] text-[var(--accent-lime-contrast)] text-sm font-semibold flex items-center justify-center gap-2"
+                    >
+                      {isIOS ? (
+                        <Share className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <Download className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>Instalar Aplicativo (PWA)</span>
+                    </TactileButton>
+
+                    <AnimatePresence>
+                      {showInstallGuide && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="p-3 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)] leading-relaxed">
+                            {isIOS ? (
+                              <span>
+                                No Safari (iOS/iPadOS): toque em{' '}
+                                <strong className="text-[var(--text-primary)]">
+                                  Compartilhar
+                                </strong>{' '}
+                                na barra do navegador e selecione{' '}
+                                <strong className="text-[var(--text-primary)]">
+                                  Adicionar à Tela de Início
+                                </strong>
+                                .
+                              </span>
+                            ) : (
+                              <span>
+                                No navegador Chrome/Edge (Desktop ou Android):
+                                clique no ícone de instalação na barra de
+                                endereços ou abra o menu e toque em{' '}
+                                <strong className="text-[var(--text-primary)]">
+                                  Instalar KRONOS
+                                </strong>
+                                . No iPhone/iPad, use{' '}
+                                <strong className="text-[var(--text-primary)]">
+                                  Compartilhar → Adicionar à Tela de Início
+                                </strong>
+                                .
+                              </span>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                )}
+              </div>
+
               {/* Theme Switcher */}
               <div>
                 <span className="block text-sm font-medium text-[var(--text-primary)] mb-2.5">
@@ -223,7 +330,7 @@ export function SettingsModal() {
               </TactileButton>
             </div>
           </motion.div>
-        </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );

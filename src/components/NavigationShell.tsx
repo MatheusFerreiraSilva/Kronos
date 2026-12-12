@@ -11,6 +11,7 @@ import {
 import type { ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
 import type { TabId } from '../types/kronos';
+import { BrandLogo } from './BrandLogo';
 import { OrbMascot } from './OrbMascot';
 
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof LayoutGrid }[] = [
@@ -38,12 +39,7 @@ export function NavigationShell({ children }: { children: ReactNode }) {
       >
         {/* Top Brand Mark */}
         <div className="px-2">
-          <div className="flex items-center gap-2.5">
-            <KronosEmblem />
-            <span className="text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
-              KRONOS
-            </span>
-          </div>
+          <BrandLogo variant="auto" size="md" interactive showWordmark />
           <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
             Telemetria individual de estudos
           </p>
@@ -128,12 +124,7 @@ export function NavigationShell({ children }: { children: ReactNode }) {
       {/* Mobile & Portrait Tablet Compact Header (60px + safe-pt) */}
       <header className="lg:hidden sticky top-0 z-30 safe-pt bg-[var(--dock-surface)] backdrop-blur-xl border-b border-[var(--border-subtle)]">
         <div className="h-[60px] px-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 shrink-0">
-            <KronosEmblem />
-            <span className="text-base font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
-              KRONOS
-            </span>
-          </div>
+          <BrandLogo variant="auto" size="sm" interactive showWordmark />
 
           <OrbMascot compact />
 
@@ -234,39 +225,5 @@ export function ThemeIconAnimated({ theme }: { theme: 'dark' | 'light' }) {
         </motion.span>
       )}
     </AnimatePresence>
-  );
-}
-
-function KronosEmblem() {
-  return (
-    <svg
-      width="26"
-      height="26"
-      viewBox="0 0 28 28"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <rect
-        x="1"
-        y="1"
-        width="26"
-        height="26"
-        rx="8"
-        fill="var(--bg-elevated)"
-        stroke="var(--border-subtle)"
-        strokeWidth="1.5"
-      />
-      <circle
-        cx="14"
-        cy="14"
-        r="6.5"
-        stroke="var(--accent-lime-text)"
-        strokeWidth="2"
-        strokeDasharray="28 12"
-      />
-      <circle cx="14" cy="14" r="2.2" fill="var(--accent-coral)" />
-    </svg>
   );
 }
