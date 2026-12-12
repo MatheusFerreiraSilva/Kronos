@@ -2,10 +2,17 @@ import type {
   ActiveTimerState,
   AtmosphereId,
   CircadianSlot,
+  DDayProject,
+  DDayProjectComputed,
+  DDaySubjectAllocation,
+  DDaySubjectComputed,
+  DDayTimeTelemetry,
   ExamSubjectAllocation,
   PriorityLevel,
   StudySession,
   Subject,
+  SubjectAnalyticsKPI,
+  SubjectPriority,
   SubjectiveFocusScore,
   ThemeMode,
   TimerMode,
@@ -818,4 +825,526 @@ export function formatDynamicTitle(
       ? `${String(focusPreview.durationMinutes).padStart(2, '0')}:00`
       : 'Livre';
   return `⏱ ${clockTag} • ${subjectName} — KRONOS`;
+}
+
+// ============================================================================
+// Etapa 5: Quantitative Dia D Engine (Net Hours, Bayesian Pace, IPD_i & KPIs)
+// ============================================================================
+
+export const PRIORITY_WEIGHT_MAP: Record<SubjectPriority, number> = {
+  low: 1.0,
+  medium: 2.5,
+  high: 4.0,
+};
+
+export function priorityLevelToSubjectPriority(
+  level: PriorityLevel,
+): SubjectPriority {
+  if (level === 'Crítica') return 'high';
+  if (level === 'Média') return 'medium';
+  return 'low';
+}
+
+export function subjectPriorityToLevel(
+  priority: SubjectPriority,
+): PriorityLevel {
+  if (priority === 'high') return 'Crítica';
+  if (priority === 'medium') return 'Média';
+  return 'Baixa';
+}
+
+export function formatExactExamDateTime(examDateTime: string): string {
+  const dt = new Date(examDateTime);
+  if (Number.isNaN(dt.getTime())) return examDateTime;
+  const datePart = new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  })
+    .format(dt)
+    .replace(/\./g, '');
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  return `${datePart} • ${hh}:${mm}`;
+}
+
+export function formatCountdownHMS(totalRemainingMs: number): string {
+  const totalSec = Math.max(0, Math.floor(totalRemainingMs / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(
+    2,
+    '0',
+  )}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatHoursDecimal(hours: number): string {
+  const safe = Math.max(0, hours);
+  const wholeHours = Math.floor(safe);
+  const mins = Math.round((safe - wholeHours) * 60);
+  if (mins === 60) {
+    return `${wholeHours + 1}h`;
+  }
+  if (wholeHours === 0) return `${mins}m`;
+  if (mins === 0) return `${wholeHours}h`;
+  return `${wholeHours}h ${String(mins).padStart(2, '0')}m`;
+}
+
+export function computeDDayTimeTelemetry(
+  examDateTime: string,
+  dailySleepHours: number,
+  nowMs: number = Date.now(),
+): DDayTimeTelemetry {
+  const examMs = new Date(examDateTime).getTime();
+  const safeExamMs = Number.isNaN(examMs) ? nowMs : examMs;
+  const totalRemainingMs = Math.max(0, safeExamMs - nowMs);
+  const totalRemainingHours = totalRemainingMs / 3_600_000;
+  const remainingDaysFloat = totalRemainingHours / 24;
+  const sleep = Math.min(14, Math.max(0, dailySleepHours));
+  const netUsefulHours = Math.max(
+    0,
+    totalRemainingHours - remainingDaysFloat * sleep,
+  );
+  const isExpired = totalRemainingMs <= 0;
+  const isCountdownLive48h = !isExpired && totalRemainingHours <= 48;
+
+  const examDateIso = toLocalIsoDate(new Date(safeExamMs));
+  const todayIso = toLocalIsoDate(new Date(nowMs));
+  const daysRemaining = isExpired
+    ? 0
+    : getDaysRemaining(examDateIso, todayIso);
+
+  return {
+    totalRemainingMs,
+    totalRemainingHours,
+    remainingDaysFloat,
+    netUsefulHours,
+    isCountdownLive48h,
+    isExpired,
+    daysRemaining,
+  };
+}
+
+/**
+ * Bayesian Pace Factor (beta_hat_i in [0.85, 1.40]).
+ * Starts at 1.00 and rises smoothly if blocks take more gross/planned time per effective hour.
+ */
+export function computeSubjectPaceFactor(
+  subjectId: string,
+  sessions: StudySession[],
+): number {
+  const relevant = sessions.filter(
+    (s) => s.subjectId === subjectId && s.totalSeconds > 0,
+  );
+  if (relevant.length === 0) return 1.0;
+
+  const priorWeightSec = 7200; // 2h prior centered at 1.00
+  let weightedSum = priorWeightSec * 1.0;
+  let totalWeight = priorWeightSec;
+
+  for (const s of relevant) {
+    const qualityDemand = s.totalSeconds / Math.max(1, s.effectiveSeconds);
+    const planDemand =
+      s.plannedSeconds > 0
+        ? Math.min(1.45, Math.max(0.75, s.totalSeconds / s.plannedSeconds))
+        : 1.0;
+    const sessionRatio = 0.65 * qualityDemand + 0.35 * planDemand;
+    weightedSum += sessionRatio * s.totalSeconds;
+    totalWeight += s.totalSeconds;
+  }
+
+  const raw = weightedSum / Math.max(1, totalWeight);
+  const clamped = Math.min(1.4, Math.max(0.85, raw));
+  return Number(clamped.toFixed(2));
+}
+
+export function formatPaceLabel(paceFactor: number): string {
+  if (paceFactor <= 0.94) return 'Ágil';
+  if (paceFactor <= 1.08) return 'Normal';
+  if (paceFactor <= 1.22) return 'Denso';
+  return 'Intenso';
+}
+
+export function computeIPDScore(params: {
+  priority: SubjectPriority;
+  effectiveHoursDone: number;
+  targetHours: number;
+  paceFactor: number;
+  netUsefulHours: number;
+}): number {
+  const w = PRIORITY_WEIGHT_MAP[params.priority];
+  const deficitRatio = Math.max(
+    0,
+    1 - params.effectiveHoursDone / Math.max(0.5, params.targetHours),
+  );
+  const effectiveDaysLeft = Math.max(0.25, params.netUsefulHours / 16);
+  const score =
+    w * deficitRatio * (params.paceFactor / Math.sqrt(effectiveDaysLeft));
+  return Number(score.toFixed(2));
+}
+
+export function distributeDDayTargetHours(
+  allocations: { subjectId: string; priority: SubjectPriority }[],
+  netUsefulHours: number,
+): DDaySubjectAllocation[] {
+  if (allocations.length === 0) return [];
+  const totalWeight = allocations.reduce(
+    (sum, item) => sum + PRIORITY_WEIGHT_MAP[item.priority],
+    0,
+  );
+  // Allocate ~50% of net useful hours (capped sensibly between 2h/subject and 14h/subject)
+  const studyBudget = Math.max(
+    allocations.length * 2,
+    Math.min(Math.max(8, netUsefulHours * 0.5), allocations.length * 14),
+  );
+
+  return allocations.map((item) => {
+    const share = PRIORITY_WEIGHT_MAP[item.priority] / Math.max(1, totalWeight);
+    const rawHours = studyBudget * share;
+    const roundedHalf = Math.max(1, Math.round(rawHours * 2) / 2);
+    return {
+      subjectId: item.subjectId,
+      priority: item.priority,
+      targetHours: roundedHalf,
+    };
+  });
+}
+
+/**
+ * Computes full Dia D telemetry across all projects with automatic Session <-> Project
+ * linking and proportional multi-exam distribution for overlapping active exams.
+ */
+export function computeAllDDayProjects(
+  projects: DDayProject[],
+  sessions: StudySession[],
+  nowMs: number = Date.now(),
+): DDayProjectComputed[] {
+  const timeByProject = new Map<string, DDayTimeTelemetry>();
+  const paceBySubject = new Map<string, number>();
+
+  for (const p of projects) {
+    timeByProject.set(
+      p.id,
+      computeDDayTimeTelemetry(p.examDateTime, p.dailySleepHours, nowMs),
+    );
+    for (const alloc of p.subjects) {
+      if (!paceBySubject.has(alloc.subjectId)) {
+        paceBySubject.set(
+          alloc.subjectId,
+          computeSubjectPaceFactor(alloc.subjectId, sessions),
+        );
+      }
+    }
+  }
+
+  const accByProject = new Map<
+    string,
+    Map<string, { grossSec: number; effectiveSec: number; shared: boolean }>
+  >();
+
+  for (const p of projects) {
+    const subMap = new Map<
+      string,
+      { grossSec: number; effectiveSec: number; shared: boolean }
+    >();
+    for (const alloc of p.subjects) {
+      subMap.set(alloc.subjectId, {
+        grossSec: 0,
+        effectiveSec: 0,
+        shared: false,
+      });
+    }
+    accByProject.set(p.id, subMap);
+  }
+
+  const activeProjects = projects.filter((p) => p.status === 'active');
+
+  // 1. Attribute sessions across ACTIVE projects (proportional split when multiple active exams share a subject)
+  for (const session of sessions) {
+    const sessionMs = Date.parse(session.startedAt);
+    if (Number.isNaN(sessionMs)) continue;
+
+    const matchingActive = activeProjects.filter((p) => {
+      const createdMs = Date.parse(p.createdAt);
+      const examMs = Date.parse(p.examDateTime);
+      return (
+        !Number.isNaN(createdMs) &&
+        !Number.isNaN(examMs) &&
+        sessionMs >= createdMs &&
+        sessionMs <= examMs &&
+        p.subjects.some((s) => s.subjectId === session.subjectId)
+      );
+    });
+
+    if (matchingActive.length === 1) {
+      const bucket = accByProject
+        .get(matchingActive[0].id)
+        ?.get(session.subjectId);
+      if (bucket) {
+        bucket.grossSec += session.totalSeconds;
+        bucket.effectiveSec += session.effectiveSeconds;
+      }
+    } else if (matchingActive.length > 1) {
+      const pace = paceBySubject.get(session.subjectId) ?? 1.0;
+      const urgencyWeights = matchingActive.map((p) => {
+        const alloc = p.subjects.find(
+          (s) => s.subjectId === session.subjectId,
+        )!;
+        const t = timeByProject.get(p.id)!;
+        const effDays = Math.max(0.25, t.netUsefulHours / 16);
+        return PRIORITY_WEIGHT_MAP[alloc.priority] * (pace / Math.sqrt(effDays));
+      });
+      const weightSum = urgencyWeights.reduce((a, b) => a + b, 0);
+
+      matchingActive.forEach((p, idx) => {
+        const share =
+          weightSum > 0 ? urgencyWeights[idx] / weightSum : 1 / matchingActive.length;
+        const bucket = accByProject.get(p.id)?.get(session.subjectId);
+        if (bucket) {
+          bucket.grossSec += session.totalSeconds * share;
+          bucket.effectiveSec += session.effectiveSeconds * share;
+          bucket.shared = true;
+        }
+      });
+    }
+  }
+
+  // 2. Attribute historical sessions cleanly to completed/archived projects independently
+  const nonActiveProjects = projects.filter((p) => p.status !== 'active');
+  for (const p of nonActiveProjects) {
+    const createdMs = Date.parse(p.createdAt);
+    const examMs = Date.parse(p.examDateTime);
+    if (Number.isNaN(createdMs) || Number.isNaN(examMs)) continue;
+
+    for (const session of sessions) {
+      const sessionMs = Date.parse(session.startedAt);
+      if (
+        !Number.isNaN(sessionMs) &&
+        sessionMs >= createdMs &&
+        sessionMs <= examMs
+      ) {
+        const bucket = accByProject.get(p.id)?.get(session.subjectId);
+        if (bucket) {
+          bucket.grossSec += session.totalSeconds;
+          bucket.effectiveSec += session.effectiveSeconds;
+        }
+      }
+    }
+  }
+
+  return projects.map((project) => {
+    const time = timeByProject.get(project.id)!;
+    const projectMap = accByProject.get(project.id)!;
+    const totalProjectTarget = project.subjects.reduce(
+      (sum, s) => sum + Math.max(0.5, s.targetHours),
+      0,
+    );
+
+    const computedSubjects: DDaySubjectComputed[] = project.subjects.map(
+      (alloc) => {
+        const bucket = projectMap.get(alloc.subjectId) ?? {
+          grossSec: 0,
+          effectiveSec: 0,
+          shared: false,
+        };
+        const targetHours = Math.max(0.5, alloc.targetHours);
+        const grossHoursDone = Number((bucket.grossSec / 3600).toFixed(2));
+        const effectiveHoursDone = Number(
+          (bucket.effectiveSec / 3600).toFixed(2),
+        );
+        const deficitHours = Number(
+          Math.max(0, targetHours - effectiveHoursDone).toFixed(2),
+        );
+        const progressPercent = Math.min(
+          100,
+          Math.round((effectiveHoursDone / targetHours) * 100),
+        );
+        const paceFactor = paceBySubject.get(alloc.subjectId) ?? 1.0;
+        const ipdScore = computeIPDScore({
+          priority: alloc.priority,
+          effectiveHoursDone,
+          targetHours,
+          paceFactor,
+          netUsefulHours: time.netUsefulHours,
+        });
+        const weightSharePercent =
+          totalProjectTarget > 0
+            ? Math.round((targetHours / totalProjectTarget) * 100)
+            : 0;
+
+        return {
+          subjectId: alloc.subjectId,
+          priority: alloc.priority,
+          priorityLevel: subjectPriorityToLevel(alloc.priority),
+          targetHours,
+          grossHoursDone,
+          effectiveHoursDone,
+          deficitHours,
+          progressPercent,
+          paceFactor,
+          ipdScore,
+          isMultiExamShared: bucket.shared,
+          weightSharePercent,
+        };
+      },
+    );
+
+    // Order dynamically by IPD_i descending
+    computedSubjects.sort((a, b) => {
+      if (b.ipdScore !== a.ipdScore) return b.ipdScore - a.ipdScore;
+      if (b.deficitHours !== a.deficitHours) return b.deficitHours - a.deficitHours;
+      return b.targetHours - a.targetHours;
+    });
+
+    const totalEffectiveHours = Number(
+      computedSubjects
+        .reduce((sum, s) => sum + s.effectiveHoursDone, 0)
+        .toFixed(2),
+    );
+    const totalGrossHours = Number(
+      computedSubjects.reduce((sum, s) => sum + s.grossHoursDone, 0).toFixed(2),
+    );
+    const totalTargetHours = Number(
+      computedSubjects.reduce((sum, s) => sum + s.targetHours, 0).toFixed(2),
+    );
+    const totalDeficitHours = Number(
+      computedSubjects.reduce((sum, s) => sum + s.deficitHours, 0).toFixed(2),
+    );
+
+    const overallProgressPercent =
+      totalTargetHours > 0
+        ? Math.min(
+            100,
+            Math.round((totalEffectiveHours / totalTargetHours) * 100),
+          )
+        : 0;
+
+    const effectiveDaysLeft = Math.max(0.5, time.netUsefulHours / 16);
+    const requiredEffectiveHoursPerDay = Number(
+      (totalDeficitHours / effectiveDaysLeft).toFixed(2),
+    );
+
+    const createdMs = Date.parse(project.createdAt);
+    const examMs = Date.parse(project.examDateTime);
+    const totalSpan = Math.max(1, examMs - createdMs);
+    const elapsedSpan = Math.max(0, nowMs - createdMs);
+    const expectedProgressPercentToday = Math.min(
+      100,
+      Math.max(5, Math.round((elapsedSpan / totalSpan) * 100)),
+    );
+
+    return {
+      project,
+      time,
+      subjects: computedSubjects,
+      totalEffectiveHours,
+      totalGrossHours,
+      totalTargetHours,
+      totalDeficitHours,
+      overallProgressPercent,
+      requiredEffectiveHoursPerDay,
+      expectedProgressPercentToday,
+    };
+  });
+}
+
+export function computeSubjectAnalyticsKPIs(
+  subjects: Subject[],
+  sessions: StudySession[],
+  ddayProjects: DDayProject[],
+  referenceDate: Date = new Date(),
+): Map<string, SubjectAnalyticsKPI> {
+  const weekStartIso = toLocalIsoDate(
+    getStartOfCurrentWeekLocal(referenceDate),
+  );
+  const weekEndIso = addDaysToIso(weekStartIso, 6);
+  const activeExams = ddayProjects.filter((p) => p.status === 'active');
+
+  const result = new Map<string, SubjectAnalyticsKPI>();
+
+  for (const subject of subjects) {
+    const subjectSessions = sessions.filter((s) => s.subjectId === subject.id);
+    const totalGrossSeconds = subjectSessions.reduce(
+      (sum, s) => sum + s.totalSeconds,
+      0,
+    );
+    const totalEffectiveSeconds = subjectSessions.reduce(
+      (sum, s) => sum + s.effectiveSeconds,
+      0,
+    );
+    const weeklyGrossSeconds = subjectSessions
+      .filter((s) => {
+        const iso = toLocalIsoDate(new Date(s.startedAt));
+        return iso >= weekStartIso && iso <= weekEndIso;
+      })
+      .reduce((sum, s) => sum + s.totalSeconds, 0);
+
+    const sessionsCount = subjectSessions.length;
+    const averageRealQuality =
+      sessionsCount > 0
+        ? subjectSessions.reduce((sum, s) => sum + s.realQuality, 0) /
+          sessionsCount
+        : 1.0;
+
+    const paceFactor = computeSubjectPaceFactor(subject.id, subjectSessions);
+    const averageBlockMinutes =
+      sessionsCount > 0
+        ? Math.round(totalGrossSeconds / sessionsCount / 60)
+        : 0;
+
+    const activeDDayProjects = activeExams
+      .filter((p) => p.subjects.some((alloc) => alloc.subjectId === subject.id))
+      .map((p) => ({ id: p.id, title: p.title }));
+
+    result.set(subject.id, {
+      subjectId: subject.id,
+      totalGrossSeconds,
+      totalEffectiveSeconds,
+      averageRealQuality,
+      paceFactor,
+      paceLabel: formatPaceLabel(paceFactor),
+      averageBlockMinutes,
+      sessionsCount,
+      weeklyGrossMinutes: Math.round(weeklyGrossSeconds / 60),
+      activeDDayProjects,
+    });
+  }
+
+  return result;
+}
+
+export function evaluateCriticalDDayAlert(
+  computedProjects: DDayProjectComputed[],
+  subjects: Subject[],
+): {
+  shouldAlert: boolean;
+  projectTitle: string;
+  subjectName: string;
+  deficitHours: number;
+} | null {
+  const subjectNameMap = new Map(subjects.map((s) => [s.id, s.name]));
+  const criticalCandidates = computedProjects
+    .filter(
+      (c) =>
+        c.project.status === 'active' &&
+        !c.time.isExpired &&
+        c.time.remainingDaysFloat < 5 &&
+        c.subjects.length > 0,
+    )
+    .sort((a, b) => a.time.totalRemainingMs - b.time.totalRemainingMs);
+
+  for (const candidate of criticalCandidates) {
+    const topSub = candidate.subjects[0];
+    if (topSub && topSub.deficitHours >= 1.5 && topSub.ipdScore >= 1.5) {
+      return {
+        shouldAlert: true,
+        projectTitle: candidate.project.title,
+        subjectName: subjectNameMap.get(topSub.subjectId) ?? 'Matéria Crítica',
+        deficitHours: topSub.deficitHours,
+      };
+    }
+  }
+
+  return null;
 }

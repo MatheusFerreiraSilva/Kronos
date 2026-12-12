@@ -30,6 +30,9 @@ export const INITIAL_SUBJECTS: Subject[] = [
     shortCode: 'FAR',
     color: '#FF4D4D',
     priority: 'Crítica',
+    defaultPriority: 'high',
+    weeklyGoalMinutes: 420,
+    isArchived: false,
     weeklyMinutes: 395,
     targetSharePercent: 34,
     consistencyPercent: 94,
@@ -41,6 +44,9 @@ export const INITIAL_SUBJECTS: Subject[] = [
     shortCode: 'ANP',
     color: '#5E6AD2',
     priority: 'Crítica',
+    defaultPriority: 'high',
+    weeklyGoalMinutes: 360,
+    isArchived: false,
     weeklyMinutes: 310,
     targetSharePercent: 28,
     consistencyPercent: 89,
@@ -52,6 +58,9 @@ export const INITIAL_SUBJECTS: Subject[] = [
     shortCode: 'SEM',
     color: '#8B5CF6',
     priority: 'Média',
+    defaultPriority: 'medium',
+    weeklyGoalMinutes: 270,
+    isArchived: false,
     weeklyMinutes: 235,
     targetSharePercent: 22,
     consistencyPercent: 82,
@@ -63,12 +72,73 @@ export const INITIAL_SUBJECTS: Subject[] = [
     shortCode: 'PCL',
     color: '#65A30D',
     priority: 'Baixa',
+    defaultPriority: 'low',
+    weeklyGoalMinutes: 180,
+    isArchived: false,
     weeklyMinutes: 165,
     targetSharePercent: 16,
     consistencyPercent: 76,
     sessionsCount: 4,
   },
 ];
+
+function buildLocalDateTimeIso(
+  referenceDate: Date,
+  dayOffset: number,
+  hour: number,
+  minute = 0,
+): string {
+  const dt = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate() + dayOffset,
+    hour,
+    minute,
+    0,
+  );
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d}T${hh}:${mm}:00`;
+}
+
+export function createInitialDDayProjects(
+  referenceDate: Date = new Date(),
+): import('../types/kronos').DDayProject[] {
+  return [
+    {
+      id: 'dday-residencia',
+      title: 'Residência Médica · Bloco Clínico',
+      subtitle: 'Simulado final de alta densidade',
+      examDateTime: buildLocalDateTimeIso(referenceDate, 4, 8, 0),
+      createdAt: buildLocalDateTimeIso(referenceDate, -5, 0, 0),
+      dailySleepHours: 8,
+      status: 'active',
+      subjects: [
+        { subjectId: 'farma', priority: 'high', targetHours: 10 },
+        { subjectId: 'anat', priority: 'high', targetHours: 8 },
+        { subjectId: 'semi', priority: 'medium', targetHours: 6 },
+        { subjectId: 'pato', priority: 'low', targetHours: 4 },
+      ],
+    },
+    {
+      id: 'dday-enare',
+      title: 'ENARE · Prova Objetiva',
+      subtitle: 'Ciclo de revisão cirúrgica e clínica',
+      examDateTime: buildLocalDateTimeIso(referenceDate, 24, 13, 0),
+      createdAt: buildLocalDateTimeIso(referenceDate, -5, 0, 0),
+      dailySleepHours: 8,
+      status: 'active',
+      subjects: [
+        { subjectId: 'anat', priority: 'high', targetHours: 18 },
+        { subjectId: 'farma', priority: 'high', targetHours: 16 },
+        { subjectId: 'semi', priority: 'medium', targetHours: 14 },
+      ],
+    },
+  ];
+}
 
 export function createInitialExamProjects(): ExamProject[] {
   const todayIso = toLocalIsoDate(new Date());
@@ -77,7 +147,7 @@ export function createInitialExamProjects(): ExamProject[] {
       id: 'exam-residencia',
       title: 'Residência Médica · Bloco Clínico',
       subtitle: 'Simulado final de alta densidade',
-      targetDate: addDaysToIso(todayIso, 6),
+      targetDate: addDaysToIso(todayIso, 4),
       allocations: [
         { subjectId: 'farma', weightPercent: 36, completedHours: 18.5, targetHours: 24 },
         { subjectId: 'anat', weightPercent: 28, completedHours: 14.0, targetHours: 18 },

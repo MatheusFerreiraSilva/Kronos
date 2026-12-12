@@ -10,20 +10,20 @@ import {
   SlidersHorizontal,
   Timer,
 } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useApp } from '../../context/AppContext';
 import { unlockAudioContext } from '../../utils/soundEngine';
 import {
   calculateFocusProgress,
-  formatBrazilianShortDate,
+  computeDDayTimeTelemetry,
+  formatCountdownHMS,
   formatCountdownTag,
+  formatExactExamDateTime,
   formatHoursCompact,
+  formatHoursDecimal,
   formatMinutesToClock,
-  getDaysRemaining,
   getGreetingByHour,
   getMomentumLabel,
-  sortAllocationsByPriority,
-  toLocalIsoDate,
 } from '../../utils/telemetry';
 import {
   BentoCard,
@@ -37,10 +37,11 @@ import { OrbMascot } from '../OrbMascot';
 export function HojeView() {
   const {
     subjects,
+    activeSubjects,
     selectedSubjectId,
     setSelectedSubjectId,
     selectedSubject,
-    activeExam,
+    activeDDayComputed,
     setActiveTab,
     todayStudiedMinutes,
     todayEffectiveSeconds,
@@ -54,10 +55,10 @@ export function HojeView() {
   const [hoveredDayIndex, setHoveredDayIndex] = useState<number | null>(null);
   const [isCustomOpen, setIsCustomOpen] = useState<boolean>(false);
   const [customMinutes, setCustomMinutes] = useState<number>(45);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const now = new Date();
+  const now = new Date(nowMs);
   const greeting = getGreetingByHour(now.getHours());
-  const todayIso = toLocalIsoDate(now);
   const formattedToday = useMemo(() => {
     const raw = new Intl.DateTimeFormat('pt-BR', {
       weekday: 'long',
@@ -65,7 +66,8 @@ export function HojeView() {
       month: 'long',
     }).format(now);
     return raw.charAt(0).toUpperCase() + raw.slice(1);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [now.toDateString()]);
 
   const progress = calculateFocusProgress(
     todayStudiedMinutes,
@@ -77,15 +79,28 @@ export function HojeView() {
     streakDays,
   );
 
-  // Active Dia D calculations
-  const daysRemaining = getDaysRemaining(activeExam.targetDate, todayIso);
-  const countdownTag = formatCountdownTag(daysRemaining);
-  const sortedExamAllocations = sortAllocationsByPriority(
-    activeExam.allocations,
-    subjects,
-  );
+  // Live 1s ticker when active Dia D is inside 48h window
+  const isLive48h = Boolean(activeDDayComputed?.time.isCountdownLive48h);
+  useEffect(() => {
+    if (!isLive48h) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isLive48h]);
+
+  const liveDDayTime = activeDDayComputed
+    ? computeDDayTimeTelemetry(
+        activeDDayComputed.project.examDateTime,
+        activeDDayComputed.project.dailySleepHours,
+        nowMs,
+      )
+    : null;
+
+  const topDDaySubject = activeDDayComputed?.subjects[0] ?? null;
   const topPrioritySubject =
-    subjects.find((s) => s.id === sortedExamAllocations[0]?.subjectId) ??
+    (topDDaySubject
+      ? subjects.find((s) => s.id === topDDaySubject.subjectId)
+      : null) ??
+    activeSubjects[0] ??
     subjects[0];
 
   // SVG Ring Math
@@ -351,56 +366,93 @@ export function HojeView() {
             }}
           />
 
-          <div className="relative z-10 flex items-start justify-between gap-3 w-full">
-            <div>
-              <span className="text-xs font-medium text-[var(--text-secondary)]">
-                Dia D Ativo · {formatBrazilianShortDate(activeExam.targetDate)}
+          {activeDDayComputed && liveDDayTime ? (
+            <>
+              <div className="relative z-10 flex items-start justify-between gap-3 w-full">
+                <div>
+                  <span className="text-xs font-medium text-[var(--text-secondary)] font-display-tabular">
+                    Dia D Ativo ·{' '}
+                    {formatExactExamDateTime(
+                      activeDDayComputed.project.examDateTime,
+                    )}
+                  </span>
+                  <h2 className="font-display text-lg font-semibold text-[var(--text-primary)] mt-1 line-clamp-2">
+                    {activeDDayComputed.project.title}
+                  </h2>
+                </div>
+
+                <span className="bento-subcard w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0 text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] group-hover:border-[var(--accent-primary)] transition-colors">
+                  <ArrowUpRight className="w-4 h-4" />
+                </span>
+              </div>
+
+              <div className="relative z-10 my-5 flex flex-wrap items-baseline gap-3">
+                <span className="font-display-tabular text-4xl sm:text-[50px] font-bold leading-none text-accent-gradient">
+                  {liveDDayTime.isExpired
+                    ? 'Dia D'
+                    : liveDDayTime.isCountdownLive48h
+                      ? formatCountdownHMS(liveDDayTime.totalRemainingMs)
+                      : formatCountdownTag(liveDDayTime.daysRemaining)}
+                </span>
+                <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+                  {formatHoursDecimal(liveDDayTime.netUsefulHours)} úteis líquidas
+                </span>
+              </div>
+
+              <div className="relative z-10 pt-3.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 w-full">
+                <div className="min-w-0">
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Maior urgência IPD hoje
+                  </div>
+                  {topPrioritySubject && (
+                    <div className="flex items-center gap-2 mt-1">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: topPrioritySubject.color,
+                          boxShadow: `0 0 8px ${topPrioritySubject.color}88`,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                        {topPrioritySubject.name}
+                      </span>
+                      {topDDaySubject && (
+                        <span className="font-display-tabular text-xs text-[var(--text-secondary)] shrink-0">
+                          · IPD {topDDaySubject.ipdScore.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <span className="text-xs font-semibold text-[var(--accent-primary)] whitespace-nowrap shrink-0">
+                  Ver painel
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="relative z-10 flex items-start justify-between gap-3 w-full">
+                <div>
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Dia D · Planejamento
+                  </span>
+                  <h2 className="font-display text-lg font-semibold text-[var(--text-primary)] mt-1">
+                    Nenhuma prova ativa
+                  </h2>
+                </div>
+                <span className="bento-subcard w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0 text-[var(--text-secondary)]">
+                  <ArrowUpRight className="w-4 h-4" />
+                </span>
+              </div>
+              <p className="relative z-10 text-xs text-[var(--text-secondary)] my-6">
+                Configure uma data e hora de prova para calcular suas horas úteis líquidas e ordenar matérias por IPD.
+              </p>
+              <span className="relative z-10 text-xs font-semibold text-[var(--accent-primary)]">
+                Criar Dia D →
               </span>
-              <h2 className="font-display text-lg font-semibold text-[var(--text-primary)] mt-1 line-clamp-2">
-                {activeExam.title}
-              </h2>
-            </div>
-
-            <span className="bento-subcard w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0 text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] group-hover:border-[var(--accent-primary)] transition-colors">
-              <ArrowUpRight className="w-4 h-4" />
-            </span>
-          </div>
-
-          <div className="relative z-10 my-5 flex items-baseline gap-3">
-            <span className="font-display-tabular text-5xl sm:text-[54px] font-bold leading-none text-accent-gradient">
-              {countdownTag}
-            </span>
-            <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-              {daysRemaining === 1 ? 'dia restante' : 'dias restantes'}
-            </span>
-          </div>
-
-          <div className="relative z-10 pt-3.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 w-full">
-            <div className="min-w-0">
-              <div className="text-xs text-[var(--text-secondary)]">
-                Matéria prioritária hoje
-              </div>
-              <div className="flex items-center gap-2 mt-1">
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{
-                    backgroundColor: topPrioritySubject.color,
-                    boxShadow: `0 0 8px ${topPrioritySubject.color}88`,
-                  }}
-                  aria-hidden="true"
-                />
-                <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                  {topPrioritySubject.name}
-                </span>
-                <span className="text-xs text-[var(--text-secondary)] shrink-0">
-                  · {topPrioritySubject.priority}
-                </span>
-              </div>
-            </div>
-            <span className="text-xs font-semibold text-[var(--accent-primary)] whitespace-nowrap shrink-0">
-              Ver painel
-            </span>
-          </div>
+            </>
+          )}
         </motion.button>
 
         {/* Card 3: Launcher de Sessão em 1 Toque (Real Timer Engine) */}
@@ -423,13 +475,13 @@ export function HojeView() {
             </button>
           </div>
 
-          {/* Synced Subject Selector Strip */}
+          {/* Synced Active Subject Selector Strip */}
           <div
             className="mt-4 flex flex-wrap gap-2"
             role="radiogroup"
             aria-label="Selecionar matéria para foco"
           >
-            {subjects.map((subject) => {
+            {activeSubjects.map((subject) => {
               const isSelected = subject.id === selectedSubjectId;
               return (
                 <motion.button

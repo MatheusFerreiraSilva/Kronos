@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import type { OrbState } from '../types/kronos';
+import { formatHoursDecimal } from '../utils/telemetry';
 
 interface OrbMascotProps {
   compact?: boolean;
@@ -59,7 +60,8 @@ export function OrbMascot({
     selectedSubject,
     activeTimerSubject,
     activeTimer,
-    activeExam,
+    criticalDDayAlert,
+    activeDDayComputed,
     isGoalReached,
     orbPulseNonce,
     activeAtmosphereMeta,
@@ -119,7 +121,11 @@ export function OrbMascot({
         case 'overtime_checkin':
           return '30 min em Overtime · confirme continuidade';
         case 'dday_alert':
-          return `${activeExam.title} exige prioridade hoje`;
+          return criticalDDayAlert
+            ? `${criticalDDayAlert.subjectName} (-${formatHoursDecimal(criticalDDayAlert.deficitHours)}) · ${criticalDDayAlert.projectTitle}`
+            : activeDDayComputed
+              ? `${activeDDayComputed.project.title} exige prioridade hoje`
+              : 'Projeto Dia D exige prioridade hoje';
         default:
           return `Disciplina em foco: ${selectedSubject.name}`;
       }

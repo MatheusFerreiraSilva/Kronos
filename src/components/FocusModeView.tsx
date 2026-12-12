@@ -298,7 +298,7 @@ export function FocusModeView() {
           exit={{ opacity: 0, y: 16 }}
           role="region"
           aria-label="Cronômetro em segundo plano"
-          className="bento-card bento-card-glow fixed bottom-[84px] lg:bottom-6 right-4 lg:right-8 z-40 px-3.5 py-2.5 rounded-full flex items-center gap-3 max-w-[calc(100vw-32px)]"
+          className="bento-card bento-card-glow fixed bottom-24 sm:bottom-24 lg:bottom-6 right-4 lg:right-8 z-40 px-3.5 py-2.5 rounded-full flex items-center gap-3 max-w-[calc(100vw-32px)]"
         >
           <span
             className="w-2.5 h-2.5 rounded-full shrink-0"

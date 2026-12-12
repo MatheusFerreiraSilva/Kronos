@@ -53,6 +53,11 @@ Registro imutável salvo ao encerrar um bloco:
 - Telemetria de execução: `pauseCount`, `quickLookups`, `shieldBreaks`, `subjectiveFocus` (`1 | 2 | 3`).
 - Eficiência calculada: `realQuality` ($Q_{real} \in [0, 1]$), `effectiveSeconds` (`Math.round(totalSeconds * realQuality)`).
 
+### `Subject` e `DDayProject` (Etapa 5)
+- `Subject`: adiciona `defaultPriority: 'low' | 'medium' | 'high'` (sincronizado com `priority`), `weeklyGoalMinutes?: number` e `isArchived?: boolean`. Disciplinas arquivadas preservam todo o histórico em `sessions[]`, mas ficam ocultas dos seletores ativos de `Hoje` e criação/edição de `Dia D`.
+- `DDaySubjectAllocation`: `{ subjectId: string; priority: 'low' | 'medium' | 'high'; targetHours: number }`.
+- `DDayProject`: `{ id, title, subtitle?, examDateTime, createdAt, dailySleepHours, subjects: DDaySubjectAllocation[], status: 'active' | 'completed' | 'archived' }` persistido em `kronos_dday_v1`.
+
 ---
 
 ## 4. Fórmulas Auditáveis (`src/utils/telemetry.ts`)
@@ -75,8 +80,23 @@ No modo `countdown`:
   $$Q_{real} = \min\Big(1,\; 0.7 \cdot \text{objectiveScore} + 0.3 \cdot \text{subjectiveScore} + \text{overtimeBonus}\Big)$$
 - **Segundos / Horas Efetivas:** $T_{eff} = \text{round}(T_{total} \cdot Q_{real})$
 
-### Índice de Prioridade de Dia D ($IPD_i$) & Curva de Momentum ($M_t$)
-- **$IPD_i$ (Etapa 5):** combina criticidade da disciplina (`Crítica > Média > Baixa`), peso no edital da prova, déficit horário restante e proximidade do Dia D ($D - k$).
+### Tempo Bruto vs. Horas Úteis Líquidas (Dia D)
+- `totalRemainingMs = Math.max(0, new Date(project.examDateTime).getTime() - nowMs)`
+- `totalRemainingHours = totalRemainingMs / 3_600_000`
+- `remainingDaysFloat = totalRemainingHours / 24`
+- `netUsefulHours = Math.max(0, totalRemainingHours - (remainingDaysFloat * project.dailySleepHours))`
+
+### Vínculo Automático Sessão ↔ Projetos Dia D
+- Toda sessão com `startedAt` entre `project.createdAt` e `project.examDateTime` alimenta automaticamente os projetos Dia D ativos que contêm `session.subjectId`.
+- Se mais de um projeto Dia D ativo compartilhar a mesma matéria, os `effectiveSeconds` da sessão são distribuídos proporcionalmente ao peso de urgência de cada prova.
+
+### Calibrador Bayesiano de Ritmo ($\hat{\beta}_i \in [0.85, 1.40]$) & Índice de Prioridade ($IPD_i$)
+- **Ritmo ($\hat{\beta}_i$):** inicia em `1.00` (prior Bayesiano) e acompanha a razão entre tempo planejado/bruto e tempo efetivo concluído na disciplina, limitado ao intervalo `[0.85, 1.40]`.
+- **Pesos:** `low -> 1.0`, `medium -> 2.5`, `high -> 4.0`.
+- **Déficit:** $\text{deficitRatio} = \max(0,\; 1 - \text{effectiveHoursDone} / \max(0.5,\; \text{targetHours}))$
+- **Dias úteis equivalentes:** $\text{effectiveDaysLeft} = \max(0.25,\; \text{netUsefulHours} / 16)$
+- **Score $IPD_i$:**
+  $$IPD_i = w \cdot \text{deficitRatio} \cdot \frac{\hat{\beta}_i}{\sqrt{\text{effectiveDaysLeft}}}$$
 - **Curva de Momentum ($M_t$):** classifica o dia em `Em aquecimento` (`< 50%`), `Momentum estável` (`50%–99%`) ou `Meta atingida` (`>= 100%`) ponderando sequência ativa.
 
 ---
@@ -87,7 +107,7 @@ No modo `countdown`:
 - [x] **Etapa 2:** Identidade visual oficial (`public/brand/*`), `BrandLogo`, `SplashScreen` e configuração completa de PWA.
 - [x] **Etapa 3:** Design System *Obsidian Glass & Neon Telemetry*, `DESIGN_SYSTEM.md` e motor de 4 Atmosferas sincronizado.
 - [x] **Etapa 4:** Motor temporal real (`Date.now()`), Web Audio API iOS-safe (`soundEngine.ts`), `FocusModeView`, Overtime com Heartbeat de 30 min, Escudo ORB de 7 estados, `SessionCompleteModal` e sincronização global em `sessions[]`.
-- [ ] **Etapa 5 (Dia D + Matérias):** Edição/remoção de disciplinas e projetos Dia D, cálculo completo de $IPD_i$ dinâmico e metas personalizadas por disciplina.
+- [x] **Etapa 5:** Upgrade completo do módulo `Dia D` (data/hora exata, horas úteis líquidas, vínculo automático multi-prova, gráficos SVG animados, $IPD_i$ + $\hat{\beta}_i$) e Hub de `Matérias` com arquivamento e KPIs derivados de `sessions[]`.
 - [ ] **Etapa 6 (Radar Determinístico):** Diagnóstico completo da *Janela de Ouro*, tendências de $Q_{real}$ e comparativo semanal determinístico a partir de `sessions[]`.
 - [ ] **Etapa 7 (Sidebar + Reset):** Exportação/backup JSON, reset seletivo de telemetria e refinamentos finais de navegação.
 - [ ] **Etapa 8 (Firebase Auth + Firestore Handoff):** Autenticação e sincronização multi-dispositivo substituindo o armazenamento local pelo repositório remoto sem alterar a camada de UI.

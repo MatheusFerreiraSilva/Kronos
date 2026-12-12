@@ -5,18 +5,28 @@ import {
   addDaysToIso,
   calculateFocusProgress,
   calculateRealQuality,
+  computeAllDDayProjects,
+  computeDDayTimeTelemetry,
   computeDonutSegments,
   computeElapsedTimerSeconds,
+  computeIPDScore,
   computeStreakDaysFromSessions,
   computeSubjectAggregates,
+  computeSubjectAnalyticsKPIs,
+  computeSubjectPaceFactor,
   computeTodayTotalsFromSessions,
   computeWeeklyPulseFromSessions,
   decomposeTimerSeconds,
   deriveShortCode,
+  distributeDDayTargetHours,
+  evaluateCriticalDDayAlert,
+  formatCountdownHMS,
   formatCountdownTag,
   formatDynamicTitle,
+  formatExactExamDateTime,
   formatLiveTimerTitle,
   formatMinutesToClock,
+  formatPaceLabel,
   formatSecondsClock,
   getAtmosphereBaseTheme,
   getDaysRemaining,
@@ -29,8 +39,14 @@ import {
   validateNewExamInput,
   validateNewSubjectInput,
 } from './telemetry';
-import { createInitialSessions } from '../data/seedData';
-import type { ActiveTimerState, ExamSubjectAllocation, Subject } from '../types/kronos';
+import { createInitialDDayProjects, createInitialSessions } from '../data/seedData';
+import type {
+  ActiveTimerState,
+  DDayProject,
+  ExamSubjectAllocation,
+  StudySession,
+  Subject,
+} from '../types/kronos';
 
 const SAMPLE_SUBJECTS: Subject[] = [
   {
@@ -39,6 +55,9 @@ const SAMPLE_SUBJECTS: Subject[] = [
     shortCode: 'FAR',
     color: '#FF4D4D',
     priority: 'Crítica',
+    defaultPriority: 'high',
+    weeklyGoalMinutes: 420,
+    isArchived: false,
     weeklyMinutes: 340,
     targetSharePercent: 35,
     consistencyPercent: 92,
@@ -50,6 +69,9 @@ const SAMPLE_SUBJECTS: Subject[] = [
     shortCode: 'ANP',
     color: '#5E6AD2',
     priority: 'Média',
+    defaultPriority: 'medium',
+    weeklyGoalMinutes: 360,
+    isArchived: false,
     weeklyMinutes: 250,
     targetSharePercent: 30,
     consistencyPercent: 85,
@@ -61,6 +83,9 @@ const SAMPLE_SUBJECTS: Subject[] = [
     shortCode: 'SEM',
     color: '#8B5CF6',
     priority: 'Baixa',
+    defaultPriority: 'low',
+    weeklyGoalMinutes: 240,
+    isArchived: false,
     weeklyMinutes: 160,
     targetSharePercent: 20,
     consistencyPercent: 78,
@@ -335,3 +360,137 @@ test('greetings keep exact spacing for morning, afternoon, and night', () => {
   assert.equal(getGreetingByHour(14), 'Boa tarde');
   assert.equal(getGreetingByHour(21), 'Boa noite');
 });
+
+test('computeDDayTimeTelemetry calculates Net Useful Hours and <48h live HMS countdown', () => {
+  const nowMs = new Date(2026, 11, 11, 8, 0, 0).getTime();
+  // Exactly 24h away -> 24h gross, 16h net useful after 8h sleep, live48h active
+  const exam24h = new Date(2026, 11, 12, 8, 0, 0).toISOString();
+  const t24 = computeDDayTimeTelemetry(exam24h, 8, nowMs);
+  assert.equal(t24.isExpired, false);
+  assert.equal(t24.isCountdownLive48h, true);
+  assert.equal(Math.round(t24.totalRemainingHours), 24);
+  assert.equal(Math.round(t24.netUsefulHours), 16);
+  assert.equal(formatCountdownHMS(t24.totalRemainingMs), '24:00:00');
+  assert.ok(formatExactExamDateTime(exam24h).includes('• 08:00'));
+
+  // 5 days away -> not in 48h live mode
+  const exam5d = new Date(2026, 11, 16, 8, 0, 0).toISOString();
+  const t5d = computeDDayTimeTelemetry(exam5d, 8, nowMs);
+  assert.equal(t5d.isCountdownLive48h, false);
+  assert.equal(t5d.daysRemaining, 5);
+  assert.equal(Math.round(t5d.netUsefulHours), 80); // 120h gross - 5*8h sleep
+
+  // Past exam -> expired
+  const pastExam = new Date(2026, 11, 10, 8, 0, 0).toISOString();
+  const tPast = computeDDayTimeTelemetry(pastExam, 8, nowMs);
+  assert.equal(tPast.isExpired, true);
+  assert.equal(tPast.netUsefulHours, 0);
+});
+
+test('computeSubjectPaceFactor stays bounded in [0.85, 1.40] and reflects session quality', () => {
+  assert.equal(computeSubjectPaceFactor('farma', []), 1.0);
+  assert.equal(formatPaceLabel(1.0), 'Normal');
+
+  const slowSessions: StudySession[] = [
+    {
+      id: 's1',
+      subjectId: 'farma',
+      mode: 'countdown',
+      startedAt: '2026-12-10T10:00:00.000Z',
+      endedAt: '2026-12-10T12:00:00.000Z',
+      hourOfDay: 10,
+      dayOfWeek: 4,
+      plannedSeconds: 3600,
+      baseSeconds: 3600,
+      overtimeSeconds: 3600,
+      totalSeconds: 7200,
+      pauseCount: 4,
+      quickLookups: 1,
+      shieldBreaks: 2,
+      subjectiveFocus: 1,
+      realQuality: 0.55,
+      effectiveSeconds: 3960,
+    },
+  ];
+  const pace = computeSubjectPaceFactor('farma', slowSessions);
+  assert.ok(pace > 1.05 && pace <= 1.4);
+});
+
+test('computeIPDScore prioritizes higher priority, higher deficit, and shorter net hours', () => {
+  const highUrgency = computeIPDScore({
+    priority: 'high',
+    effectiveHoursDone: 2,
+    targetHours: 10,
+    paceFactor: 1.15,
+    netUsefulHours: 32,
+  });
+  const lowUrgency = computeIPDScore({
+    priority: 'low',
+    effectiveHoursDone: 2,
+    targetHours: 10,
+    paceFactor: 1.0,
+    netUsefulHours: 160,
+  });
+  assert.ok(highUrgency > lowUrgency);
+});
+
+test('computeAllDDayProjects splits shared subjects proportionally across active exams and sorts by IPD', () => {
+  const refDate = new Date(2026, 11, 11, 10, 0, 0);
+  const projects = createInitialDDayProjects(refDate);
+  const sessions = createInitialSessions(refDate);
+
+  const computed = computeAllDDayProjects(projects, sessions, refDate.getTime());
+  assert.equal(computed.length, 2);
+
+  const res = computed.find((c) => c.project.id === 'dday-residencia')!;
+  const enare = computed.find((c) => c.project.id === 'dday-enare')!;
+
+  const farmaRes = res.subjects.find((s) => s.subjectId === 'farma')!;
+  const farmaEnare = enare.subjects.find((s) => s.subjectId === 'farma')!;
+  const patoRes = res.subjects.find((s) => s.subjectId === 'pato')!;
+
+  // Farmacologia is shared across both active exams; Patologia is only in Residencia
+  assert.equal(farmaRes.isMultiExamShared, true);
+  assert.equal(farmaEnare.isMultiExamShared, true);
+  assert.equal(patoRes.isMultiExamShared, false);
+
+  // Proportional split must give the closer/more urgent exam a larger share than the 24d exam
+  assert.ok(farmaRes.effectiveHoursDone > farmaEnare.effectiveHoursDone);
+
+  // Subjects inside each project are sorted descending by IPD
+  for (let i = 1; i < res.subjects.length; i += 1) {
+    assert.ok(res.subjects[i - 1].ipdScore >= res.subjects[i].ipdScore);
+  }
+
+  // distributeDDayTargetHours yields positive half-hour increments
+  const dist = distributeDDayTargetHours(
+    [
+      { subjectId: 'farma', priority: 'high' },
+      { subjectId: 'semi', priority: 'low' },
+    ],
+    40,
+  );
+  assert.ok(dist[0].targetHours > dist[1].targetHours);
+});
+
+test('computeSubjectAnalyticsKPIs and evaluateCriticalDDayAlert derive real telemetry from sessions[]', () => {
+  const refDate = new Date(2026, 11, 11, 10, 0, 0);
+  const projects: DDayProject[] = createInitialDDayProjects(refDate);
+  const sessions = createInitialSessions(refDate);
+
+  const kpis = computeSubjectAnalyticsKPIs(
+    SAMPLE_SUBJECTS,
+    sessions,
+    projects,
+    refDate,
+  );
+  const farmaKpi = kpis.get('farma')!;
+  assert.ok(farmaKpi.totalGrossSeconds > 0);
+  assert.ok(farmaKpi.averageRealQuality > 0.8);
+  assert.equal(farmaKpi.activeDDayProjects.length, 2);
+
+  const computed = computeAllDDayProjects(projects, sessions, refDate.getTime());
+  const alert = evaluateCriticalDDayAlert(computed, SAMPLE_SUBJECTS);
+  assert.ok(alert === null || alert.shouldAlert === true);
+});
+

@@ -60,16 +60,91 @@ export interface StudySession {
   effectiveSeconds: number;
 }
 
+export type SubjectPriority = 'low' | 'medium' | 'high';
+
 export interface Subject {
   id: string;
   name: string;
   shortCode: string;
   color: string;
   priority: PriorityLevel;
+  defaultPriority: SubjectPriority;
+  weeklyGoalMinutes?: number;
+  isArchived?: boolean;
   weeklyMinutes: number;
   targetSharePercent: number;
   consistencyPercent: number;
   sessionsCount: number;
+}
+
+export interface DDaySubjectAllocation {
+  subjectId: string;
+  priority: SubjectPriority;
+  targetHours: number;
+}
+
+export type DDayStatus = 'active' | 'completed' | 'archived';
+
+export interface DDayProject {
+  id: string;
+  title: string;
+  subtitle?: string;
+  examDateTime: string; // ISO string with exact date & time
+  createdAt: string; // ISO string start of session attribution
+  dailySleepHours: number; // default 8
+  subjects: DDaySubjectAllocation[];
+  status: DDayStatus;
+}
+
+export interface DDayTimeTelemetry {
+  totalRemainingMs: number;
+  totalRemainingHours: number;
+  remainingDaysFloat: number;
+  netUsefulHours: number;
+  isCountdownLive48h: boolean;
+  isExpired: boolean;
+  daysRemaining: number;
+}
+
+export interface DDaySubjectComputed {
+  subjectId: string;
+  priority: SubjectPriority;
+  priorityLevel: PriorityLevel;
+  targetHours: number;
+  grossHoursDone: number;
+  effectiveHoursDone: number;
+  deficitHours: number;
+  progressPercent: number;
+  paceFactor: number;
+  ipdScore: number;
+  isMultiExamShared: boolean;
+  weightSharePercent: number;
+}
+
+export interface DDayProjectComputed {
+  project: DDayProject;
+  time: DDayTimeTelemetry;
+  subjects: DDaySubjectComputed[];
+  totalEffectiveHours: number;
+  totalGrossHours: number;
+  totalTargetHours: number;
+  totalDeficitHours: number;
+  overallProgressPercent: number;
+  requiredEffectiveHoursPerDay: number;
+  expectedProgressPercentToday: number;
+}
+
+export interface SubjectAnalyticsKPI {
+  subjectId: string;
+  totalGrossSeconds: number;
+  totalEffectiveSeconds: number;
+  averageRealQuality: number;
+  paceFactor: number;
+  paceLabel: string;
+  averageBlockMinutes: number;
+  sessionsCount: number;
+  weeklyGrossMinutes: number;
+  activeDDayProjects: { id: string; title: string }[];
 }
 
 export interface ExamSubjectAllocation {

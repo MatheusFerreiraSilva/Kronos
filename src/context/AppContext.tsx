@@ -11,11 +11,14 @@ import type {
   ActiveTimerState,
   AtmosphereId,
   CircadianSlot,
-  ExamProject,
+  DDayProject,
+  DDayProjectComputed,
+  DDaySubjectAllocation,
   OrbState,
   PriorityLevel,
   StudySession,
   Subject,
+  SubjectAnalyticsKPI,
   SubjectiveFocusScore,
   TabId,
   ThemeMode,
@@ -24,47 +27,67 @@ import type {
   WeeklyPulseDay,
 } from '../types/kronos';
 import {
-  createInitialExamProjects,
+  createInitialDDayProjects,
   createInitialSessions,
   INITIAL_SETTINGS,
   INITIAL_SUBJECTS,
 } from '../data/seedData';
+import { unlockAudioContext } from '../utils/soundEngine';
 import {
   ATMOSPHERE_MAP,
   type AtmosphereMeta,
   calculateRealQuality,
+  computeAllDDayProjects,
   computeCircadianSlotsFromSessions,
   computeStreakDaysFromSessions,
   computeSubjectAggregates,
+  computeSubjectAnalyticsKPIs,
   computeTodayTotalsFromSessions,
   computeWeeklyPulseFromSessions,
   deriveShortCode,
+  evaluateCriticalDDayAlert,
   formatLiveTimerTitle,
   getAtmosphereBaseTheme,
-  getDaysRemaining,
   getThemeMetaColor,
   isValidAtmosphereId,
-  toLocalIsoDate,
+  priorityLevelToSubjectPriority,
 } from '../utils/telemetry';
 
 const ATMOSPHERE_STORAGE_KEY = 'kronos.atmosphere';
 const SESSIONS_STORAGE_KEY = 'kronos_sessions_v1';
 const ACTIVE_TIMER_STORAGE_KEY = 'kronos_active_timer_v1';
 const SUBJECTS_STORAGE_KEY = 'kronos_subjects_v1';
-const EXAMS_STORAGE_KEY = 'kronos_exams_v1';
+const DDAY_STORAGE_KEY = 'kronos_dday_v1';
 const SETTINGS_STORAGE_KEY = 'kronos_settings_v1';
 
 interface AddSubjectPayload {
   name: string;
   color: string;
   priority: PriorityLevel;
+  weeklyGoalMinutes?: number;
 }
 
-interface AddExamPayload {
+interface UpdateSubjectPayload {
+  name?: string;
+  color?: string;
+  priority?: PriorityLevel;
+  weeklyGoalMinutes?: number;
+  isArchived?: boolean;
+}
+
+interface AddDDayPayload {
   title: string;
-  subtitle: string;
-  targetDate: string;
-  subjectIds: string[];
+  subtitle?: string;
+  examDateTime: string;
+  dailySleepHours: number;
+  subjects: DDaySubjectAllocation[];
+}
+
+export interface CriticalDDayAlertInfo {
+  shouldAlert: boolean;
+  projectTitle: string;
+  subjectName: string;
+  deficitHours: number;
 }
 
 interface AppContextValue {
@@ -77,16 +100,28 @@ interface AppContextValue {
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
   subjects: Subject[];
+  activeSubjects: Subject[];
   selectedSubjectId: string;
   setSelectedSubjectId: (id: string) => void;
   selectedSubject: Subject;
   addSubject: (payload: AddSubjectPayload) => Subject;
+  updateSubject: (subjectId: string, partial: UpdateSubjectPayload) => void;
   updateSubjectPriority: (subjectId: string, priority: PriorityLevel) => void;
-  examProjects: ExamProject[];
-  activeExamId: string;
-  setActiveExamId: (id: string) => void;
-  activeExam: ExamProject;
-  addExamProject: (payload: AddExamPayload) => ExamProject;
+  toggleArchiveSubject: (subjectId: string) => void;
+  subjectKPIs: Map<string, SubjectAnalyticsKPI>;
+  ddayProjects: DDayProject[];
+  computedDDayProjects: DDayProjectComputed[];
+  activeDDayId: string;
+  setActiveDDayId: (id: string) => void;
+  activeDDayComputed: DDayProjectComputed | null;
+  addDDayProject: (payload: AddDDayPayload) => DDayProject;
+  updateDDayProject: (
+    id: string,
+    partial: Partial<Omit<DDayProject, 'id' | 'createdAt'>>,
+  ) => void;
+  deleteDDayProject: (id: string) => void;
+  toggleArchiveDDayProject: (id: string) => void;
+  criticalDDayAlert: CriticalDDayAlertInfo | null;
   settings: UserSettings;
   updateSettings: (partial: Partial<UserSettings>) => void;
   isSettingsOpen: boolean;
@@ -97,6 +132,7 @@ interface AppContextValue {
   isFocusMinimized: boolean;
   setIsFocusMinimized: (minimized: boolean) => void;
   startTimer: (subjectId: string, mode: TimerMode, targetMinutes?: number) => void;
+  startQuickSubjectSession: (subjectId: string) => void;
   pauseTimer: (options?: { countPause?: boolean; capAtSeconds?: number }) => void;
   resumeTimer: () => void;
   triggerOvertimeHeartbeat: () => void;
@@ -160,6 +196,15 @@ function readPersistedAtmosphere(): AtmosphereId {
   return 'obsidian-coral';
 }
 
+function normalizePersistedSubjects(raw: Subject[]): Subject[] {
+  return raw.map((sub) => ({
+    ...sub,
+    defaultPriority:
+      sub.defaultPriority ?? priorityLevelToSubjectPriority(sub.priority),
+    isArchived: Boolean(sub.isArchived),
+  }));
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [activeTab, setActiveTab] = useState<TabId>('hoje');
   const [atmosphere, setAtmosphereState] = useState<AtmosphereId>(
@@ -167,19 +212,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const [rawSubjects, setRawSubjects] = useState<Subject[]>(() =>
-    safeReadJson<Subject[]>(SUBJECTS_STORAGE_KEY, () => INITIAL_SUBJECTS),
-  );
-  const [selectedSubjectId, setSelectedSubjectIdState] = useState<string>(
-    () => rawSubjects[0]?.id ?? INITIAL_SUBJECTS[0].id,
-  );
-
-  const [examProjects, setExamProjects] = useState<ExamProject[]>(() =>
-    safeReadJson<ExamProject[]>(EXAMS_STORAGE_KEY, () =>
-      createInitialExamProjects(),
+    normalizePersistedSubjects(
+      safeReadJson<Subject[]>(SUBJECTS_STORAGE_KEY, () => INITIAL_SUBJECTS),
     ),
   );
-  const [activeExamId, setActiveExamId] = useState<string>(
-    () => examProjects[0]?.id ?? 'exam-residencia',
+  const [selectedSubjectId, setSelectedSubjectIdState] = useState<string>(
+    () =>
+      rawSubjects.find((s) => !s.isArchived)?.id ??
+      rawSubjects[0]?.id ??
+      INITIAL_SUBJECTS[0].id,
+  );
+
+  const [ddayProjects, setDDayProjects] = useState<DDayProject[]>(() => {
+    const existing = safeReadJson<DDayProject[] | null>(
+      DDAY_STORAGE_KEY,
+      () => null,
+    );
+    if (Array.isArray(existing) && existing.length > 0) {
+      return existing;
+    }
+    const seeded = createInitialDDayProjects(new Date());
+    safeWriteJson(DDAY_STORAGE_KEY, seeded);
+    return seeded;
+  });
+
+  const [activeDDayId, setActiveDDayId] = useState<string>(
+    () =>
+      ddayProjects.find((p) => p.status === 'active')?.id ??
+      ddayProjects[0]?.id ??
+      'dday-residencia',
   );
 
   const [settings, setSettings] = useState<UserSettings>(() =>
@@ -231,8 +292,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [rawSubjects]);
 
   useEffect(() => {
-    safeWriteJson(EXAMS_STORAGE_KEY, examProjects);
-  }, [examProjects]);
+    safeWriteJson(DDAY_STORAGE_KEY, ddayProjects);
+  }, [ddayProjects]);
 
   useEffect(() => {
     safeWriteJson(SETTINGS_STORAGE_KEY, settings);
@@ -294,9 +355,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [rawSubjects, sessions],
   );
 
+  const activeSubjects = useMemo(
+    () => subjects.filter((s) => !s.isArchived),
+    [subjects],
+  );
+
   const selectedSubject = useMemo(
-    () => subjects.find((s) => s.id === selectedSubjectId) ?? subjects[0],
-    [subjects, selectedSubjectId],
+    () =>
+      activeSubjects.find((s) => s.id === selectedSubjectId) ??
+      activeSubjects[0] ??
+      subjects[0],
+    [activeSubjects, subjects, selectedSubjectId],
   );
 
   const activeTimerSubject = useMemo(() => {
@@ -306,10 +375,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
   }, [activeTimer, subjects, selectedSubject]);
 
-  const activeExam = useMemo(
-    () => examProjects.find((e) => e.id === activeExamId) ?? examProjects[0],
-    [examProjects, activeExamId],
-  );
+  // Keep selectedSubjectId pointing to an active subject if archived
+  useEffect(() => {
+    if (
+      activeSubjects.length > 0 &&
+      !activeSubjects.some((s) => s.id === selectedSubjectId)
+    ) {
+      setSelectedSubjectIdState(activeSubjects[0].id);
+    }
+  }, [activeSubjects, selectedSubjectId]);
 
   const addSubject = useCallback((payload: AddSubjectPayload): Subject => {
     const id = `sub-${Date.now().toString(36)}-${Math.random()
@@ -321,6 +395,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       shortCode: deriveShortCode(payload.name),
       color: payload.color,
       priority: payload.priority,
+      defaultPriority: priorityLevelToSubjectPriority(payload.priority),
+      weeklyGoalMinutes: payload.weeklyGoalMinutes ?? 240,
+      isArchived: false,
       weeklyMinutes: 0,
       targetSharePercent: 15,
       consistencyPercent: 100,
@@ -331,44 +408,117 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return newSubject;
   }, []);
 
-  const updateSubjectPriority = useCallback(
-    (subjectId: string, priority: PriorityLevel) => {
+  const updateSubject = useCallback(
+    (subjectId: string, partial: UpdateSubjectPayload) => {
       setRawSubjects((prev) =>
-        prev.map((s) => (s.id === subjectId ? { ...s, priority } : s)),
+        prev.map((s) => {
+          if (s.id !== subjectId) return s;
+          const nextName =
+            partial.name !== undefined ? partial.name.trim() : s.name;
+          const nextPriority = partial.priority ?? s.priority;
+          return {
+            ...s,
+            ...partial,
+            name: nextName,
+            shortCode:
+              partial.name !== undefined
+                ? deriveShortCode(nextName)
+                : s.shortCode,
+            priority: nextPriority,
+            defaultPriority: priorityLevelToSubjectPriority(nextPriority),
+          };
+        }),
       );
     },
     [],
   );
 
-  const addExamProject = useCallback(
-    (payload: AddExamPayload): ExamProject => {
-      const id = `exam-${Date.now().toString(36)}`;
-      const chosenIds =
-        payload.subjectIds.length > 0
-          ? payload.subjectIds
-          : subjects.slice(0, 3).map((s) => s.id);
-      const evenWeight = Math.floor(100 / chosenIds.length);
-      const remainder = 100 - evenWeight * chosenIds.length;
-
-      const newExam: ExamProject = {
-        id,
-        title: payload.title.trim(),
-        subtitle:
-          payload.subtitle.trim() || 'Ciclo estruturado de preparação',
-        targetDate: payload.targetDate,
-        allocations: chosenIds.map((subjectId, idx) => ({
-          subjectId,
-          weightPercent: evenWeight + (idx === 0 ? remainder : 0),
-          completedHours: 0,
-          targetHours: 16,
-        })),
-      };
-      setExamProjects((prev) => [newExam, ...prev]);
-      setActiveExamId(id);
-      return newExam;
+  const updateSubjectPriority = useCallback(
+    (subjectId: string, priority: PriorityLevel) => {
+      updateSubject(subjectId, { priority });
     },
-    [subjects],
+    [updateSubject],
   );
+
+  const toggleArchiveSubject = useCallback((subjectId: string) => {
+    setRawSubjects((prev) =>
+      prev.map((s) =>
+        s.id === subjectId ? { ...s, isArchived: !s.isArchived } : s,
+      ),
+    );
+  }, []);
+
+  // Reactive Dia D Computed Projects
+  const computedDDayProjects = useMemo(
+    () => computeAllDDayProjects(ddayProjects, sessions, Date.now()),
+    [ddayProjects, sessions],
+  );
+
+  const activeDDayComputed = useMemo(
+    () =>
+      computedDDayProjects.find((c) => c.project.id === activeDDayId) ??
+      computedDDayProjects.find((c) => c.project.status === 'active') ??
+      computedDDayProjects[0] ??
+      null,
+    [computedDDayProjects, activeDDayId],
+  );
+
+  const subjectKPIs = useMemo(
+    () =>
+      computeSubjectAnalyticsKPIs(subjects, sessions, ddayProjects, new Date()),
+    [subjects, sessions, ddayProjects],
+  );
+
+  const addDDayProject = useCallback((payload: AddDDayPayload): DDayProject => {
+    const id = `dday-${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 5)}`;
+    const newProject: DDayProject = {
+      id,
+      title: payload.title.trim(),
+      subtitle: payload.subtitle?.trim() || undefined,
+      examDateTime: payload.examDateTime,
+      createdAt: new Date().toISOString(),
+      dailySleepHours: Math.min(14, Math.max(0, payload.dailySleepHours)),
+      subjects: payload.subjects,
+      status: 'active',
+    };
+    setDDayProjects((prev) => [newProject, ...prev]);
+    setActiveDDayId(id);
+    return newProject;
+  }, []);
+
+  const updateDDayProject = useCallback(
+    (id: string, partial: Partial<Omit<DDayProject, 'id' | 'createdAt'>>) => {
+      setDDayProjects((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, ...partial } : p)),
+      );
+    },
+    [],
+  );
+
+  const deleteDDayProject = useCallback((id: string) => {
+    setDDayProjects((prev) => {
+      const remaining = prev.filter((p) => p.id !== id);
+      setActiveDDayId((curr) =>
+        curr === id ? (remaining[0]?.id ?? '') : curr,
+      );
+      return remaining;
+    });
+  }, []);
+
+  const toggleArchiveDDayProject = useCallback((id: string) => {
+    setDDayProjects((prev) =>
+      prev.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              status: p.status === 'archived' ? 'active' : 'archived',
+            }
+          : p,
+      ),
+    );
+  }, []);
 
   const updateSettings = useCallback((partial: Partial<UserSettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
@@ -405,6 +555,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setOrbPulseNonce((n) => n + 1);
     },
     [settings.defaultTimerMinutes],
+  );
+
+  const startQuickSubjectSession = useCallback(
+    (subjectId: string) => {
+      unlockAudioContext();
+      startTimer(subjectId, 'countdown', settings.defaultTimerMinutes);
+    },
+    [startTimer, settings.defaultTimerMinutes],
   );
 
   const pauseTimer = useCallback(
@@ -539,23 +697,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         effectiveSeconds: Math.round(safeTotalSeconds * quality.realQuality),
       };
 
-      const addedHours = Number((safeTotalSeconds / 3600).toFixed(2));
+      // Single Source of Truth: pushing to sessions[] reactively updates Hoje, Dia D, Radar & Matérias
       setSessions((prev) => [...prev, newSession]);
-      setExamProjects((prev) =>
-        prev.map((exam) => ({
-          ...exam,
-          allocations: exam.allocations.map((alloc) =>
-            alloc.subjectId === activeTimer.subjectId
-              ? {
-                  ...alloc,
-                  completedHours: Number(
-                    (alloc.completedHours + addedHours).toFixed(2),
-                  ),
-                }
-              : alloc,
-          ),
-        })),
-      );
 
       setActiveTimer(null);
       setIsFocusMinimized(false);
@@ -615,6 +758,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [sessions],
   );
 
+  const criticalDDayAlert = useMemo(
+    () => evaluateCriticalDDayAlert(computedDDayProjects, subjects),
+    [computedDDayProjects, subjects],
+  );
+
   // Reactive 7-state ORB resolution
   const orbState = useMemo<OrbState>(() => {
     if (transientOrbState) return transientOrbState;
@@ -626,24 +774,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ) {
         return 'overtime_checkin';
       }
-      if (activeTimer.shieldBreaks > 0 && activeTimer.pausedAt === null) {
-        return 'focus';
-      }
       return activeTimer.pausedAt === null ? 'focus' : 'idle';
     }
 
-    const todayIso = toLocalIsoDate(new Date());
-    const daysLeft = getDaysRemaining(activeExam.targetDate, todayIso);
-    const totalDone = activeExam.allocations.reduce(
-      (s, a) => s + a.completedHours,
-      0,
-    );
-    const totalReq = activeExam.allocations.reduce(
-      (s, a) => s + a.targetHours,
-      0,
-    );
-    const pct = totalReq > 0 ? (totalDone / totalReq) * 100 : 100;
-    if (daysLeft <= 7 && pct < 85) {
+    if (criticalDDayAlert?.shouldAlert) {
       return 'dday_alert';
     }
     return 'idle';
@@ -652,7 +786,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     celebrationActive,
     isGoalReached,
     activeTimer,
-    activeExam,
+    criticalDDayAlert,
   ]);
 
   // Live document.title ticker whenever a focus session is active
@@ -688,16 +822,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setTheme,
       toggleTheme,
       subjects,
+      activeSubjects,
       selectedSubjectId,
       setSelectedSubjectId,
       selectedSubject,
       addSubject,
+      updateSubject,
       updateSubjectPriority,
-      examProjects,
-      activeExamId,
-      setActiveExamId,
-      activeExam,
-      addExamProject,
+      toggleArchiveSubject,
+      subjectKPIs,
+      ddayProjects,
+      computedDDayProjects,
+      activeDDayId,
+      setActiveDDayId,
+      activeDDayComputed,
+      addDDayProject,
+      updateDDayProject,
+      deleteDDayProject,
+      toggleArchiveDDayProject,
+      criticalDDayAlert,
       settings,
       updateSettings,
       isSettingsOpen,
@@ -708,6 +851,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       isFocusMinimized,
       setIsFocusMinimized,
       startTimer,
+      startQuickSubjectSession,
       pauseTimer,
       resumeTimer,
       triggerOvertimeHeartbeat,
@@ -738,15 +882,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setTheme,
       toggleTheme,
       subjects,
+      activeSubjects,
       selectedSubjectId,
       setSelectedSubjectId,
       selectedSubject,
       addSubject,
+      updateSubject,
       updateSubjectPriority,
-      examProjects,
-      activeExamId,
-      activeExam,
-      addExamProject,
+      toggleArchiveSubject,
+      subjectKPIs,
+      ddayProjects,
+      computedDDayProjects,
+      activeDDayId,
+      activeDDayComputed,
+      addDDayProject,
+      updateDDayProject,
+      deleteDDayProject,
+      toggleArchiveDDayProject,
+      criticalDDayAlert,
       settings,
       updateSettings,
       isSettingsOpen,
@@ -755,6 +908,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       activeTimerSubject,
       isFocusMinimized,
       startTimer,
+      startQuickSubjectSession,
       pauseTimer,
       resumeTimer,
       triggerOvertimeHeartbeat,
