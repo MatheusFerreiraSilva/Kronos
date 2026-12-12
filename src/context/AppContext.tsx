@@ -252,7 +252,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       SESSIONS_STORAGE_KEY,
       () => null,
     );
-    if (Array.isArray(existing) && existing.length > 0) {
+    if (Array.isArray(existing)) {
       return existing;
     }
     const seeded = createInitialSessions(new Date());

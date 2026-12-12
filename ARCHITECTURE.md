@@ -108,6 +108,6 @@ No modo `countdown`:
 - [x] **Etapa 3:** Design System *Obsidian Glass & Neon Telemetry*, `DESIGN_SYSTEM.md` e motor de 4 Atmosferas sincronizado.
 - [x] **Etapa 4:** Motor temporal real (`Date.now()`), Web Audio API iOS-safe (`soundEngine.ts`), `FocusModeView`, Overtime com Heartbeat de 30 min, Escudo ORB de 7 estados, `SessionCompleteModal` e sincronização global em `sessions[]`.
 - [x] **Etapa 5:** Upgrade completo do módulo `Dia D` (data/hora exata, horas úteis líquidas, vínculo automático multi-prova, gráficos SVG animados, $IPD_i$ + $\hat{\beta}_i$) e Hub de `Matérias` com arquivamento e KPIs derivados de `sessions[]`.
-- [ ] **Etapa 6 (Radar Determinístico):** Diagnóstico completo da *Janela de Ouro*, tendências de $Q_{real}$ e comparativo semanal determinístico a partir de `sessions[]`.
+- [x] **Etapa 6 (Radar Determinístico):** Motor determinístico `radarInsightsEngine.ts` + `RADAR_ENGINE.md`, mapa circadiano `7 × 24` (EMA $\alpha=0.3$ + Janela de Ouro 3h), limiar de confiança estatística, matriz de consistência 16 semanas estilo GitHub, aproveitamento líquido e diagnóstico de 6 dimensões a partir de `sessions[]`.
 - [ ] **Etapa 7 (Sidebar + Reset):** Exportação/backup JSON, reset seletivo de telemetria e refinamentos finais de navegação.
 - [ ] **Etapa 8 (Firebase Auth + Firestore Handoff):** Autenticação e sincronização multi-dispositivo substituindo o armazenamento local pelo repositório remoto sem alterar a camada de UI.
